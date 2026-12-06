@@ -276,7 +276,7 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
         'forma1_sup': forma1_sup, 'forma2_sup': forma2_sup,
         'h2h_1': h2h_1, 'h2h_2': h2h_2,
         'h2h_df': h2h,
-        'prob_over_set': prob_over_set,
+        'prob_over_set': prob_3_set,
         'tips': tips
     }
 
@@ -364,7 +364,7 @@ with st.sidebar:
         "Soglia minima probabilità per i Tip (%)",
         min_value=55,
         max_value=80,
-        value=62,
+        value=65,
         step=1
     )
 
