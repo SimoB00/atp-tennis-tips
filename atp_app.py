@@ -470,7 +470,7 @@ with tab_confronto:
 
 with tab_ranking:
     st.subheader("🏆 Classifica Rating Elo Attuale (Giocatori Attivi 2025–2026)")
-    st.caption("Nota: 'Rank ATP' è l'ultimo ranking registrato nel database (alla data dell'ultimo match giocato da ciascun tennista, es. 22/11/2026); 'Pos. Elo' è la classifica del modello.")
+    st.caption("Nota: il database termina al 22/11/2026 e non include gli aggiornamenti di classifica successivi (es. il ranking ATP attuale vede Zverev n.1, Sinner n.2 e Alcaraz n.3). 'Ultimo Rank DB' indica il ranking registrato all'ultimo match del giocatore nel file.")
     righe_rank = []
     for g in giocatori_attivi:
         r_g = elo_gen.get(g, 1500.0)
@@ -483,13 +483,13 @@ with tab_ranking:
         dt_g = info_g.get('ultima_data', "-")
         righe_rank.append({
             "Giocatore": g,
-            "Rank ATP (DB)": int(rk_atp) if pd.notna(rk_atp) else None,
-            "Punti ATP": int(pt_atp) if pd.notna(pt_atp) else None,
-            "Ultimo Match": dt_g if pd.notna(dt_g) else "-",
             "Elo Generale": round(r_g, 1),
             "Elo Hard": round(r_h, 1),
             "Elo Clay": round(r_c, 1),
-            "Elo Grass": round(r_gr, 1)
+            "Elo Grass": round(r_gr, 1),
+            "Ultimo Rank DB": int(rk_atp) if pd.notna(rk_atp) else None,
+            "Ultimi Pti DB": int(pt_atp) if pd.notna(pt_atp) else None,
+            "Data Ultimo Match": dt_g if pd.notna(dt_g) else "-"
         })
     df_rk = pd.DataFrame(righe_rank).sort_values("Elo Generale", ascending=False).reset_index(drop=True)
     df_rk.insert(0, "Pos. Elo", df_rk.index + 1)
