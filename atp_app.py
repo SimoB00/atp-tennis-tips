@@ -224,7 +224,8 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
 
     mg1 = media_game_set(g1, superficie)
     mg2 = media_game_set(g2, superficie)
-    media_game_attesi_set = (mg1 + mg2) / 2.0
+    # Media game totali per set completato (es. 6-4 = 10 game)
+    media_game_set_tot = ((mg1 + mg2) / 2.0) * 2.0
 
     # Generazione Tip dinamica e coerente con la soglia impostata
     tips = []
@@ -246,7 +247,7 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
         else:
             tips.append(f"Match equilibrato al meglio dei 5 set (Gap Elo {diff_elo:.0f} pt)")
 
-    # 2. Vincitore 1° Set (Elo combinato + peso extra alla forma su superficie)
+    # 2. Vincitore 1° Set
     forma_diff_1s = ((forma1_sup - forma2_sup) * 0.12) if (n1_sup >= 3 and n2_sup >= 3) else 0.0
     p1_1set_win = max(15.0, min(88.0, p1_pct + forma_diff_1s))
     p2_1set_win = 100.0 - p1_1set_win
@@ -279,18 +280,20 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     if p2_pct < soglia_tip and p2_1set >= soglia_1set:
         tips.append(f"{g2} Vince Almeno 1 Set / +1.5 ({p2_1set:.0f}%)")
 
-    # 4. Over / Under Game Totali (nel Best-of-3 la media storica è ~23.2 game)
-    game_attesi_match = (media_game_attesi_set * 2.0) + ((prob_3_set / 100.0) * (media_game_attesi_set * 0.92))
+    # 4. Over / Under Game Totali: (Media Game/Set * 2) + (Prob 3° Set * Media Game/Set_3)
+    p3_frac = prob_3_set / 100.0
+    media_set_3 = max(8.5, media_game_set_tot * 0.96)
+    game_attesi_match = (media_game_set_tot * 2.0) + (p3_frac * media_set_3)
     if al_meglio_di == 3:
-        if game_attesi_match >= 24.0:
+        if game_attesi_match >= 23.8:
             tips.append(f"Over 21.5 Game (~{game_attesi_match:.1f} attesi su {superficie})")
-        elif game_attesi_match <= 21.3:
+        elif game_attesi_match <= 21.0:
             tips.append(f"Under 22.5 Game (~{game_attesi_match:.1f} attesi su {superficie})")
 
-    # 5. Sì Tie-Break nel Match (frequenza storica ~17.9% per set; maggiore su superficie rapida o set tirati)
+    # 5. Sì Tie-Break nel Match
     sup_tb_bonus = {'Grass': 0.06, 'Hard': 0.02, 'Clay': -0.04}.get(superficie, 0.0)
-    game_tb_adj = max(-0.04, min(0.08, (media_game_attesi_set - 4.8) * 0.07))
-    prob_tb_match = max(12.0, min(58.0, (1.0 - ((1.0 - max(0.08, min(0.35, 0.179 + sup_tb_bonus + game_tb_adj))) ** (2.0 + prob_3_set / 100.0))) * 100.0))
+    game_tb_adj = max(-0.04, min(0.08, (media_game_set_tot - 9.6) * 0.035))
+    prob_tb_match = max(12.0, min(58.0, (1.0 - ((1.0 - max(0.08, min(0.35, 0.179 + sup_tb_bonus + game_tb_adj))) ** (2.0 + p3_frac))) * 100.0))
     if prob_tb_match >= 38.0:
         tips.append(f"Sì Tie-Break Match ({prob_tb_match:.0f}%)")
 
@@ -313,10 +316,6 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
         'p2': p2 * 100.0,
         'p1_1set': p1_1set,
         'p2_1set': p2_1set,
-        'p1_1set_win': p1_1set_win,
-        'p2_1set_win': p2_1set_win,
-        'game_attesi_match': game_attesi_match,
-        'prob_tb_match': prob_tb_match,
         'quota_equa_1': round(1.0 / p1, 2) if p1 > 0.01 else 99.0,
         'quota_equa_2': round(1.0 / p2, 2) if p2 > 0.01 else 99.0,
         'r1_g': r1_g, 'r2_g': r2_g,
@@ -535,9 +534,9 @@ with tab_confronto:
     with col_g2:
         st.subheader("📋 Riepilogo Tecnico")
         df_riep = pd.DataFrame({
-            "Indicatore": ["Elo Generale", f"Elo {superficie}", "Elo Combinato", "Forma Ultimi 10", f"Forma {superficie}", "Prob. 1° Set", "Prob. Almeno 1 Set", "Quota Equa"],
-            g1: [f"{res['r1_g']:.0f}", f"{res['r1_s']:.0f}", f"{res['r1_blend']:.0f}", f"{res['forma1_tot']:.0f}%", f"{res['forma1_sup']:.0f}%", f"{res['p1_1set_win']:.0f}%", f"{res['p1_1set']:.0f}%", f"{res['quota_equa_1']:.2f}"],
-            g2: [f"{res['r2_g']:.0f}", f"{res['r2_s']:.0f}", f"{res['r2_blend']:.0f}", f"{res['forma2_tot']:.0f}%", f"{res['forma2_sup']:.0f}%", f"{res['p2_1set_win']:.0f}%", f"{res['p2_1set']:.0f}%", f"{res['quota_equa_2']:.2f}"]
+            "Indicatore": ["Elo Generale", f"Elo {superficie}", "Elo Combinato", "Forma Ultimi 10", f"Forma {superficie}", "Prob. Almeno 1 Set", "Quota Equa"],
+            g1: [f"{res['r1_g']:.0f}", f"{res['r1_s']:.0f}", f"{res['r1_blend']:.0f}", f"{res['forma1_tot']:.0f}%", f"{res['forma1_sup']:.0f}%", f"{res['p1_1set']:.0f}%", f"{res['quota_equa_1']:.2f}"],
+            g2: [f"{res['r2_g']:.0f}", f"{res['r2_s']:.0f}", f"{res['r2_blend']:.0f}", f"{res['forma2_tot']:.0f}%", f"{res['forma2_sup']:.0f}%", f"{res['p2_1set']:.0f}%", f"{res['quota_equa_2']:.2f}"]
         })
         st.dataframe(df_riep, hide_index=True, use_container_width=True)
 
