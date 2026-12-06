@@ -166,7 +166,7 @@ def calcola_rating_elo(df_json_str, k_base=24.0, includi_ritiri=False):
 
     return elo_gen, elo_sup, stats_giocatore, pd.DataFrame(storico_pred)
 
-def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_meglio_di=3, quota_g1=0.0, quota_g2=0.0, soglia_tip=62.0):
+def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_meglio_di=3, quota_g1=0.0, quota_g2=0.0, soglia_tip=65.0):
     r1_g = elo_gen.get(g1, 1500.0)
     r2_g = elo_gen.get(g2, 1500.0)
     r1_s = elo_sup.get(superficie, {}).get(g1, 1500.0)
@@ -246,7 +246,7 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
             tips.append(f"Match equilibrato al meglio dei 5 set (Gap Elo {diff_elo:.0f} pt)")
 
     # Segnale di forma recente / specialista di superficie
-    if (res_forma_diff := (forma1_sup - forma2_sup)) >= 25.0 and n1_sup >= 5:
+    if (forma1_sup - forma2_sup) >= 25.0 and n1_sup >= 5:
         tips.append(f"Vantaggio forma su {superficie}: {g1} ({forma1_sup:.0f}% vs {forma2_sup:.0f}%)")
     elif (forma2_sup - forma1_sup) >= 25.0 and n2_sup >= 5:
         tips.append(f"Vantaggio forma su {superficie}: {g2} ({forma2_sup:.0f}% vs {forma1_sup:.0f}%)")
@@ -264,46 +264,46 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
         edge2 = (p2 * quota_g2 - 1.0) * 100
         tips.append(f"Value Bet {g2} @ {quota_g2:.2f} (+{edge2:.1f}% edge)")
 
-        # Probabilità stimata di vincere almeno 1 set (nel Best-of-3: vittoria match + sconfitta al 3° set)
-        def stima_1plus_set(p_match_pct, forma_sup_pct, n_sup):
-            p_m = p_match_pct / 100.0
-            p_3 = prob_3_set / 100.0
-            if al_meglio_di == 3:
-                base_1s = p_m + (1.0 - p_m) * p_3
-            else:
-                base_1s = p_m + (1.0 - p_m) * min(0.85, p_3 * 1.55)
-            if n_sup >= 5 and forma_sup_pct >= 70.0:
-                base_1s += 0.03
-            elif n_sup >= 5 and forma_sup_pct <= 30.0:
-                base_1s -= 0.03
-            return max(15.0, min(96.0, base_1s * 100.0))
+    # Probabilità stimata di vincere almeno 1 set (nel Best-of-3: vittoria match + sconfitta al 3° set)
+    def stima_1plus_set(p_match_pct, forma_sup_pct, n_sup):
+        p_m = p_match_pct / 100.0
+        p_3 = prob_3_set / 100.0
+        if al_meglio_di == 3:
+            base_1s = p_m + (1.0 - p_m) * p_3
+        else:
+            base_1s = p_m + (1.0 - p_m) * min(0.85, p_3 * 1.55)
+        if n_sup >= 5 and forma_sup_pct >= 70.0:
+            base_1s += 0.03
+        elif n_sup >= 5 and forma_sup_pct <= 30.0:
+            base_1s -= 0.03
+        return max(15.0, min(96.0, base_1s * 100.0))
 
-        p1_1set = stima_1plus_set(p1_pct, forma1_sup, n1_sup)
-        p2_1set = stima_1plus_set(p2_pct, forma2_sup, n2_sup)
+    p1_1set = stima_1plus_set(p1_pct, forma1_sup, n1_sup)
+    p2_1set = stima_1plus_set(p2_pct, forma2_sup, n2_sup)
 
-        soglia_1set = max(72.0, soglia_tip + 7.0)
-        if p1_pct < soglia_tip and p1_1set >= soglia_1set:
-            tips.append(f"{g1} Vince Almeno 1 Set ({p1_1set:.0f}%)")
-        if p2_pct < soglia_tip and p2_1set >= soglia_1set:
-            tips.append(f"{g2} Vince Almeno 1 Set ({p2_1set:.0f}%)")
+    soglia_1set = max(72.0, soglia_tip + 7.0)
+    if p1_pct < soglia_tip and p1_1set >= soglia_1set:
+        tips.append(f"{g1} Vince Almeno 1 Set ({p1_1set:.0f}%)")
+    if p2_pct < soglia_tip and p2_1set >= soglia_1set:
+        tips.append(f"{g2} Vince Almeno 1 Set ({p2_1set:.0f}%)")
 
-        return {
-            'p1': p1 * 100.0,
-            'p2': p2 * 100.0,
-            'p1_1set': p1_1set,
-            'p2_1set': p2_1set,
-            'quota_equa_1': round(1.0 / p1, 2) if p1 > 0.01 else 99.0,
-            'quota_equa_2': round(1.0 / p2, 2) if p2 > 0.01 else 99.0,
-            'r1_g': r1_g, 'r2_g': r2_g,
-            'r1_s': r1_s, 'r2_s': r2_s,
-            'r1_blend': r1_blend, 'r2_blend': r2_blend,
-            'forma1_tot': forma1_tot, 'forma2_tot': forma2_tot,
-            'forma1_sup': forma1_sup, 'forma2_sup': forma2_sup,
-            'h2h_1': h2h_1, 'h2h_2': h2h_2,
-            'h2h_df': h2h,
-            'prob_over_set': prob_3_set,
-            'tips': tips
-        }
+    return {
+        'p1': p1 * 100.0,
+        'p2': p2 * 100.0,
+        'p1_1set': p1_1set,
+        'p2_1set': p2_1set,
+        'quota_equa_1': round(1.0 / p1, 2) if p1 > 0.01 else 99.0,
+        'quota_equa_2': round(1.0 / p2, 2) if p2 > 0.01 else 99.0,
+        'r1_g': r1_g, 'r2_g': r2_g,
+        'r1_s': r1_s, 'r2_s': r2_s,
+        'r1_blend': r1_blend, 'r2_blend': r2_blend,
+        'forma1_tot': forma1_tot, 'forma2_tot': forma2_tot,
+        'forma1_sup': forma1_sup, 'forma2_sup': forma2_sup,
+        'h2h_1': h2h_1, 'h2h_2': h2h_2,
+        'h2h_df': h2h,
+        'prob_over_set': prob_3_set,
+        'tips': tips
+    }
 
 def _normalizza_nome_espn_atp(nome_completo):
     """Converte 'Carlos Alcaraz' in 'Alcaraz C.' per abbinarlo al formato tennis-data."""
@@ -510,9 +510,9 @@ with tab_confronto:
     with col_g2:
         st.subheader("📋 Riepilogo Tecnico")
         df_riep = pd.DataFrame({
-            "Indicatore": ["Elo Generale", f"Elo {superficie}", "Elo Combinato", "Forma Ultimi 10", f"Forma {superficie}", "Quota Equa"],
-            g1: [f"{res['r1_g']:.0f}", f"{res['r1_s']:.0f}", f"{res['r1_blend']:.0f}", f"{res['forma1_tot']:.0f}%", f"{res['forma1_sup']:.0f}%", f"{res['quota_equa_1']:.2f}"],
-            g2: [f"{res['r2_g']:.0f}", f"{res['r2_s']:.0f}", f"{res['r2_blend']:.0f}", f"{res['forma2_tot']:.0f}%", f"{res['forma2_sup']:.0f}%", f"{res['quota_equa_2']:.2f}"]
+            "Indicatore": ["Elo Generale", f"Elo {superficie}", "Elo Combinato", "Forma Ultimi 10", f"Forma {superficie}", "Prob. Almeno 1 Set", "Quota Equa"],
+            g1: [f"{res['r1_g']:.0f}", f"{res['r1_s']:.0f}", f"{res['r1_blend']:.0f}", f"{res['forma1_tot']:.0f}%", f"{res['forma1_sup']:.0f}%", f"{res['p1_1set']:.0f}%", f"{res['quota_equa_1']:.2f}"],
+            g2: [f"{res['r2_g']:.0f}", f"{res['r2_s']:.0f}", f"{res['r2_blend']:.0f}", f"{res['forma2_tot']:.0f}%", f"{res['forma2_sup']:.0f}%", f"{res['p2_1set']:.0f}%", f"{res['quota_equa_2']:.2f}"]
         })
         st.dataframe(df_riep, hide_index=True, use_container_width=True)
 
