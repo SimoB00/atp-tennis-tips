@@ -149,13 +149,20 @@ def calcola_rating_elo(df_json_str, k_base=24.0, includi_ritiri=False):
         last_date[l] = dt_curr
 
         if w not in stats_giocatore:
-            stats_giocatore[w] = {'rank': rank_v[i], 'punti': np.nan}
+            stats_giocatore[w] = {'rank': np.nan, 'punti': np.nan, 'ultima_data': pd.NaT}
         if pd.notna(rank_v[i]):
-            stats_giocatore[w]['rank'] = rank_v[i]
+            stats_giocatore[w]['rank'] = int(rank_v[i])
+            stats_giocatore[w]['ultima_data'] = date_str[i]
+        if 'Punti_Vincitore' in df_s.columns and pd.notna(df_s['Punti_Vincitore'].values[i]):
+            stats_giocatore[w]['punti'] = int(df_s['Punti_Vincitore'].values[i])
+
         if l not in stats_giocatore:
-            stats_giocatore[l] = {'rank': rank_s[i], 'punti': np.nan}
+            stats_giocatore[l] = {'rank': np.nan, 'punti': np.nan, 'ultima_data': pd.NaT}
         if pd.notna(rank_s[i]):
-            stats_giocatore[l]['rank'] = rank_s[i]
+            stats_giocatore[l]['rank'] = int(rank_s[i])
+            stats_giocatore[l]['ultima_data'] = date_str[i]
+        if 'Punti_Sconfitto' in df_s.columns and pd.notna(df_s['Punti_Sconfitto'].values[i]):
+            stats_giocatore[l]['punti'] = int(df_s['Punti_Sconfitto'].values[i])
 
     return elo_gen, elo_sup, stats_giocatore, pd.DataFrame(storico_pred)
 
@@ -321,7 +328,7 @@ with st.sidebar:
 
 cols_elo = ['Stagione', 'ID_Torneo', 'Data', 'Data_dt', 'Torneo', 'Superficie', 'Turno',
             'Al_Meglio_Di', 'Vincitore', 'Sconfitto', 'Rank_Vincitore', 'Rank_Sconfitto',
-            'Stato_Match', 'Media_V', 'Media_S']
+            'Punti_Vincitore', 'Punti_Sconfitto', 'Stato_Match', 'Media_V', 'Media_S']
 cols_elo = [c for c in cols_elo if c in df_all.columns]
 elo_gen, elo_sup, stats_giocatore, df_pred_storico = calcola_rating_elo(
     df_all[cols_elo].to_json(),
@@ -463,24 +470,30 @@ with tab_confronto:
 
 with tab_ranking:
     st.subheader("🏆 Classifica Rating Elo Attuale (Giocatori Attivi 2025–2026)")
+    st.caption("Nota: 'Rank ATP' è l'ultimo ranking registrato nel database (alla data dell'ultimo match giocato da ciascun tennista, es. 22/11/2026); 'Pos. Elo' è la classifica del modello.")
     righe_rank = []
     for g in giocatori_attivi:
         r_g = elo_gen.get(g, 1500.0)
         r_h = elo_sup['Hard'].get(g, 1500.0)
         r_c = elo_sup['Clay'].get(g, 1500.0)
         r_gr = elo_sup['Grass'].get(g, 1500.0)
-        rk_atp = stats_giocatore.get(g, {}).get('rank', np.nan)
+        info_g = stats_giocatore.get(g, {})
+        rk_atp = info_g.get('rank', np.nan)
+        pt_atp = info_g.get('punti', np.nan)
+        dt_g = info_g.get('ultima_data', "-")
         righe_rank.append({
             "Giocatore": g,
-            "Rank ATP": int(rk_atp) if pd.notna(rk_atp) else 999,
+            "Rank ATP (DB)": int(rk_atp) if pd.notna(rk_atp) else None,
+            "Punti ATP": int(pt_atp) if pd.notna(pt_atp) else None,
+            "Ultimo Match": dt_g if pd.notna(dt_g) else "-",
             "Elo Generale": round(r_g, 1),
             "Elo Hard": round(r_h, 1),
             "Elo Clay": round(r_c, 1),
             "Elo Grass": round(r_gr, 1)
         })
     df_rk = pd.DataFrame(righe_rank).sort_values("Elo Generale", ascending=False).reset_index(drop=True)
-    df_rk.index = df_rk.index + 1
-    st.dataframe(df_rk.head(100), use_container_width=True)
+    df_rk.insert(0, "Pos. Elo", df_rk.index + 1)
+    st.dataframe(df_rk.head(100), hide_index=True, use_container_width=True)
 
 with tab_verifica:
     st.subheader("📈 Verifica Storica dei Tip Suggeriti (Backtest Point-in-Time)")
