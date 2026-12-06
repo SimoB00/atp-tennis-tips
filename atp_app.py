@@ -117,12 +117,29 @@ def calcola_rating_elo(df_json_str, k_base=24.0, includi_ritiri=False):
             p = prob_w
             prob_w = (p ** 3) * (1 + 3 * (1 - p) + 6 * ((1 - p) ** 2))
 
+        # Calcolo game totali e tie-break reali del match (se presenti i parziali dei set)
+        tot_games_real = 0.0
+        has_games_real = False
+        tb_count_real = 0
+        for s_idx in range(1, 6):
+            cw, cl = f"Set{s_idx}_V", f"Set{s_idx}_S"
+            if cw in df_s.columns and cl in df_s.columns:
+                vw = pd.to_numeric(df_s[cw].values[i], errors='coerce')
+                vl = pd.to_numeric(df_s[cl].values[i], errors='coerce')
+                if pd.notna(vw) and pd.notna(vl):
+                    has_games_real = True
+                    tot_games_real += float(vw) + float(vl)
+                    if (int(vw) == 7 and int(vl) == 6) or (int(vw) == 6 and int(vl) == 7):
+                        tb_count_real += 1
+
         storico_pred.append({
             'Stagione': int(stagioni[i]),
             'Data': date_str[i],
             'Torneo': tornei[i],
             'Superficie': sup,
             'Turno': turni[i],
+            'Al_Meglio_Di': int(best_of[i]) if pd.notna(best_of[i]) else 3,
+            'Stato_Match': stato,
             'Vincitore': w,
             'Sconfitto': l,
             'Rank_V': rank_v[i],
@@ -132,7 +149,9 @@ def calcola_rating_elo(df_json_str, k_base=24.0, includi_ritiri=False):
             'Prob_V': prob_w * 100.0,
             'Prob_S': (1.0 - prob_w) * 100.0,
             'Quota_V': media_v[i],
-            'Quota_S': media_s[i]
+            'Quota_S': media_s[i],
+            'Tot_Games_Real': tot_games_real if has_games_real else np.nan,
+            'TB_Real': tb_count_real if has_games_real else np.nan
         })
 
         # Aggiornamento Elo
@@ -208,10 +227,10 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
 
     # Calcolo media game a set storica del giocatore sulla superficie (se disponibile)
     def media_game_set(giocatore, sup):
-        sub_w = df_all[(df_all['Vincitore'] == giocatore) & (df_all['Superficie'] == sup)]
-        sub_l = df_all[(df_all['Sconfitto'] == giocatore) & (df_all['Superficie'] == sup)]
+        sub_w = df_all[(df_all['Vincitore'] == giocatore) & (df_all['Superficie'] == sup)].tail(25)
+        sub_l = df_all[(df_all['Sconfitto'] == giocatore) & (df_all['Superficie'] == sup)].tail(25)
         games = []
-        for s_idx in [1, 2, 3]:
+        for s_idx in [1, 2, 3, 4, 5]:
             cw, cl = f"Set{s_idx}_V", f"Set{s_idx}_S"
             if cw in df_all.columns and cl in df_all.columns:
                 gw = pd.to_numeric(sub_w[cw], errors='coerce').dropna()
@@ -220,7 +239,7 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
                     games.extend(gw.tolist())
                 if len(gl) > 0:
                     games.extend(gl.tolist())
-        return float(np.mean(games)) if len(games) >= 5 else 4.8
+        return float(np.mean(games)) if len(games) >= 6 else 4.85
 
     mg1 = media_game_set(g1, superficie)
     mg2 = media_game_set(g2, superficie)
@@ -348,6 +367,8 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
         'h2h_1': h2h_1, 'h2h_2': h2h_2,
         'h2h_df': h2h,
         'prob_over_set': prob_3_set,
+        'game_attesi': game_attesi_match,
+        'prob_tb': prob_tb_match,
         'tips': tips
     }
 
@@ -441,7 +462,8 @@ with st.sidebar:
 
 cols_elo = ['Stagione', 'ID_Torneo', 'Data', 'Data_dt', 'Torneo', 'Superficie', 'Turno',
             'Al_Meglio_Di', 'Vincitore', 'Sconfitto', 'Rank_Vincitore', 'Rank_Sconfitto',
-            'Punti_Vincitore', 'Punti_Sconfitto', 'Stato_Match', 'Media_V', 'Media_S']
+            'Punti_Vincitore', 'Punti_Sconfitto', 'Stato_Match', 'Media_V', 'Media_S',
+            'Set1_V', 'Set1_S', 'Set2_V', 'Set2_S', 'Set3_V', 'Set3_S', 'Set4_V', 'Set4_S', 'Set5_V', 'Set5_S']
 cols_elo = [c for c in cols_elo if c in df_all.columns]
 elo_gen, elo_sup, stats_giocatore, df_pred_storico = calcola_rating_elo(
     df_all[cols_elo].to_json(),
@@ -556,15 +578,15 @@ with tab_confronto:
     with col_g2:
         st.subheader("📋 Riepilogo Tecnico")
         df_riep = pd.DataFrame({
-            "Indicatore": ["Elo Generale", f"Elo {superficie}", "Elo Combinato", "Forma Ultimi 10", f"Forma {superficie}", "Prob. Almeno 1 Set", "Quota Equa"],
-            g1: [f"{res['r1_g']:.0f}", f"{res['r1_s']:.0f}", f"{res['r1_blend']:.0f}", f"{res['forma1_tot']:.0f}%", f"{res['forma1_sup']:.0f}%", f"{res['p1_1set']:.0f}%", f"{res['quota_equa_1']:.2f}"],
-            g2: [f"{res['r2_g']:.0f}", f"{res['r2_s']:.0f}", f"{res['r2_blend']:.0f}", f"{res['forma2_tot']:.0f}%", f"{res['forma2_sup']:.0f}%", f"{res['p2_1set']:.0f}%", f"{res['quota_equa_2']:.2f}"]
+            "Indicatore": ["Elo Generale", f"Elo {superficie}", "Elo Combinato", "Forma Ultimi 10", f"Forma {superficie}", "Prob. Almeno 1 Set", "Game Attesi / Tie-Break", "Quota Equa"],
+            g1: [f"{res['r1_g']:.0f}", f"{res['r1_s']:.0f}", f"{res['r1_blend']:.0f}", f"{res['forma1_tot']:.0f}%", f"{res['forma1_sup']:.0f}%", f"{res['p1_1set']:.0f}%", f"{res['game_attesi']:.1f} g | TB {res['prob_tb']:.0f}%", f"{res['quota_equa_1']:.2f}"],
+            g2: [f"{res['r2_g']:.0f}", f"{res['r2_s']:.0f}", f"{res['r2_blend']:.0f}", f"{res['forma2_tot']:.0f}%", f"{res['forma2_sup']:.0f}%", f"{res['p2_1set']:.0f}%", f"{res['game_attesi']:.1f} g | TB {res['prob_tb']:.0f}%", f"{res['quota_equa_2']:.2f}"]
         })
         st.dataframe(df_riep, hide_index=True, use_container_width=True)
 
     st.divider()
     sub_t1, sub_t2, sub_t3 = st.tabs(["⚔️ Scontri Diretti (H2H)", f"🎾 Ultime 10 ({g1})", f"🎾 Ultime 10 ({g2})"])
-    cols_v = ['Stagione', 'Data', 'Torneo', 'Superficie', 'Turno', 'Vincitore', 'Sconfitto', 'Set1_V', 'Set1_S', 'Set2_V', 'Set2_S', 'Set3_V', 'Set3_S', 'Media_V', 'Media_S']
+    cols_v = ['Stagione', 'Data', 'Torneo', 'Superficie', 'Turno', 'Vincitore', 'Sconfitto', 'Set1_V', 'Set1_S', 'Set2_V', 'Set2_S', 'Set3_V', 'Set3_S', 'Set4_V', 'Set4_S', 'Set5_V', 'Set5_S', 'Media_V', 'Media_S']
     cols_v = [c for c in cols_v if c in df_all.columns]
 
     with sub_t1:
@@ -630,6 +652,10 @@ with tab_verifica:
     for _, r in df_sub_ver.iterrows():
         pv = float(r['Prob_V'])
         ps = float(r['Prob_S'])
+        stato_m = str(r.get('Stato_Match', 'Completed'))
+        tot_g = r.get('Tot_Games_Real', np.nan)
+        tb_r = r.get('TB_Real', np.nan)
+
         if pv >= soglia_tip_ver:
             tot_tip += 1
             presi_tip += 1
@@ -639,6 +665,12 @@ with tab_verifica:
             esito_str = f"❌ {r['Sconfitto']} ({ps:.0f}%)"
         else:
             esito_str = "➖ Nessun Tip forte"
+
+        if pd.notna(tot_g) and tot_g > 0:
+            tb_txt = " | TB Sì" if (pd.notna(tb_r) and tb_r > 0) else ""
+            esito_str += f" ({int(tot_g)} game{tb_txt})"
+        elif stato_m != 'Completed':
+            esito_str += f" [{stato_m}]"
 
         righe_ver.append({
             "Data": r['Data'],
