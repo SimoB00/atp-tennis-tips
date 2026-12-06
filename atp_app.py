@@ -166,7 +166,7 @@ def calcola_rating_elo(df_json_str, k_base=24.0, includi_ritiri=False):
 
     return elo_gen, elo_sup, stats_giocatore, pd.DataFrame(storico_pred)
 
-def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_meglio_di=3, quota_g1=0.0, quota_g2=0.0):
+def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_meglio_di=3, quota_g1=0.0, quota_g2=0.0, soglia_tip=62.0):
     r1_g = elo_gen.get(g1, 1500.0)
     r2_g = elo_gen.get(g2, 1500.0)
     r1_s = elo_sup.get(superficie, {}).get(g1, 1500.0)
@@ -202,18 +202,60 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     h2h_1 = int((h2h['Vincitore'] == g1).sum())
     h2h_2 = int((h2h['Vincitore'] == g2).sum())
 
-    # Probabilità 3° set / match lottato (stima da equilibrio Elo)
+    # Probabilità reale di 3° set nel Best-of-3 calibrata su storico ATP (~32%-40% in base al gap Elo)
     diff_elo = abs(r1_blend - r2_blend)
-    prob_over_set = max(25.0, min(62.0, 58.0 - (diff_elo / 12.0)))
+    prob_3_set = max(31.0, min(40.5, 40.0 - (diff_elo / 28.0)))
 
-    # Generazione Tip
+    # Calcolo media game a set storica del giocatore sulla superficie (se disponibile)
+    def media_game_set(giocatore, sup):
+        sub_w = df_all[(df_all['Vincitore'] == giocatore) & (df_all['Superficie'] == sup)]
+        sub_l = df_all[(df_all['Sconfitto'] == giocatore) & (df_all['Superficie'] == sup)]
+        games = []
+        for s_idx in [1, 2, 3]:
+            cw, cl = f"Set{s_idx}_V", f"Set{s_idx}_S"
+            if cw in df_all.columns and cl in df_all.columns:
+                gw = pd.to_numeric(sub_w[cw], errors='coerce').dropna()
+                gl = pd.to_numeric(sub_l[cl], errors='coerce').dropna()
+                if len(gw) > 0:
+                    games.extend(gw.tolist())
+                if len(gl) > 0:
+                    games.extend(gl.tolist())
+        return float(np.mean(games)) if len(games) >= 5 else 4.8
+
+    mg1 = media_game_set(g1, superficie)
+    mg2 = media_game_set(g2, superficie)
+    media_game_attesi_set = (mg1 + mg2) / 2.0
+
+    # Generazione Tip dinamica e coerente con la soglia impostata
     tips = []
-    if p1 * 100 >= 62:
-        tips.append(f"Vittoria {g1} ({p1*100:.1f}%)")
-    elif p2 * 100 >= 62:
-        tips.append(f"Vittoria {g2} ({p2*100:.1f}%)")
+    p1_pct = p1 * 100.0
+    p2_pct = p2 * 100.0
+
+    if p1_pct >= soglia_tip:
+        tips.append(f"Vittoria {g1} ({p1_pct:.1f}%)")
+        if p1_pct >= 76.0 and al_meglio_di == 3:
+            tips.append(f"2-0 Secco {g1} (Elo {superficie} +{r1_s - r2_s:.0f})")
+    elif p2_pct >= soglia_tip:
+        tips.append(f"Vittoria {g2} ({p2_pct:.1f}%)")
+        if p2_pct >= 76.0 and al_meglio_di == 3:
+            tips.append(f"2-0 Secco {g2} (Elo {superficie} +{r2_s - r1_s:.0f})")
     else:
-        tips.append(f"Match equilibrato — Over 2.5 Set ({prob_over_set:.0f}%)")
+        if al_meglio_di == 3:
+            tips.append(f"Sfida aperta — Prob. 3° Set {prob_3_set:.0f}% (Quota equa ~{100.0/prob_3_set:.2f})")
+        else:
+            tips.append(f"Match equilibrato al meglio dei 5 set (Gap Elo {diff_elo:.0f} pt)")
+
+    # Segnale di forma recente / specialista di superficie
+    if (res_forma_diff := (forma1_sup - forma2_sup)) >= 25.0 and n1_sup >= 5:
+        tips.append(f"Vantaggio forma su {superficie}: {g1} ({forma1_sup:.0f}% vs {forma2_sup:.0f}%)")
+    elif (forma2_sup - forma1_sup) >= 25.0 and n2_sup >= 5:
+        tips.append(f"Vantaggio forma su {superficie}: {g2} ({forma2_sup:.0f}% vs {forma1_sup:.0f}%)")
+
+    # Indicazione dinamica su intensità game per set
+    if media_game_attesi_set >= 5.35:
+        tips.append(f"Set potenzialmente tirati (~{media_game_attesi_set:.1f} game/set su {superficie})")
+    elif media_game_attesi_set <= 4.35:
+        tips.append(f"Possibili set rapidi (~{media_game_attesi_set:.1f} game/set su {superficie})")
 
     if quota_g1 > 1.01 and (p1 * quota_g1) >= 1.06:
         edge1 = (p1 * quota_g1 - 1.0) * 100
@@ -402,7 +444,7 @@ with tab_confronto:
         st.stop()
 
     al_meglio = 5 if formato == "Best of 5" else 3
-    res = analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie=superficie, al_meglio_di=al_meglio, quota_g1=q1_in, quota_g2=q2_in)
+    res = analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie=superficie, al_meglio_di=al_meglio, quota_g1=q1_in, quota_g2=q2_in, soglia_tip=float(soglia_tip_ver))
 
     st.divider()
     st.subheader(f"📊 Probabilità Vittoria ({superficie} — {formato}): {g1} vs {g2}")
