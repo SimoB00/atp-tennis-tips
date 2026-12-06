@@ -232,24 +232,36 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     p1_pct = p1 * 100.0
     p2_pct = p2 * 100.0
 
-    # 1. Vittoria secca / 2-0 secco / Sfida aperta
+    # 1. Vittoria secca / Scomposizione 2-0 vs 2-1 / Sfida aperta
+    p3_frac = prob_3_set / 100.0
     if p1_pct >= soglia_tip:
         tips.append(f"Vittoria {g1} ({p1_pct:.1f}%)")
-        if p1_pct >= 76.0 and al_meglio_di == 3:
-            tips.append(f"2-0 Secco {g1} (Elo {superficie} +{r1_s - r2_s:.0f})")
+        if al_meglio_di == 3:
+            p1_2_0 = p1_pct * (1.0 - p3_frac * 0.85)
+            p1_2_1 = max(0.0, p1_pct - p1_2_0)
+            if p1_pct >= 74.0 and p1_2_0 >= 58.0:
+                tips.append(f"2-0 Secco {g1} (~{p1_2_0:.0f}% vs 2-1 ~{p1_2_1:.0f}%)")
+            elif p1_2_1 >= 22.0:
+                tips.append(f"Vittoria {g1} — possibile 2-1 (~{p1_2_1:.0f}%)")
     elif p2_pct >= soglia_tip:
         tips.append(f"Vittoria {g2} ({p2_pct:.1f}%)")
-        if p2_pct >= 76.0 and al_meglio_di == 3:
-            tips.append(f"2-0 Secco {g2} (Elo {superficie} +{r2_s - r1_s:.0f})")
+        if al_meglio_di == 3:
+            p2_2_0 = p2_pct * (1.0 - p3_frac * 0.85)
+            p2_2_1 = max(0.0, p2_pct - p2_2_0)
+            if p2_pct >= 74.0 and p2_2_0 >= 58.0:
+                tips.append(f"2-0 Secco {g2} (~{p2_2_0:.0f}% vs 2-1 ~{p2_2_1:.0f}%)")
+            elif p2_2_1 >= 22.0:
+                tips.append(f"Vittoria {g2} — possibile 2-1 (~{p2_2_1:.0f}%)")
     else:
         if al_meglio_di == 3:
             tips.append(f"Sfida aperta — Prob. 3° Set {prob_3_set:.0f}% (Quota equa ~{100.0/prob_3_set:.2f})")
         else:
             tips.append(f"Match equilibrato al meglio dei 5 set (Gap Elo {diff_elo:.0f} pt)")
 
-    # 2. Vincitore 1° Set
-    forma_diff_1s = ((forma1_sup - forma2_sup) * 0.12) if (n1_sup >= 3 and n2_sup >= 3) else 0.0
-    p1_1set_win = max(15.0, min(88.0, p1_pct + forma_diff_1s))
+    # 2. Vincitore 1° Set (leggera compressione verso il 50% + peso forma su superficie)
+    forma_diff_1s = ((forma1_sup - forma2_sup) * 0.14) if (n1_sup >= 3 and n2_sup >= 3) else 0.0
+    p1_1set_win = 50.0 + ((p1_pct - 50.0) * 0.86) + forma_diff_1s
+    p1_1set_win = max(18.0, min(84.0, p1_1set_win))
     p2_1set_win = 100.0 - p1_1set_win
     soglia_1set_win = max(62.0, soglia_tip)
     if p1_1set_win >= soglia_1set_win:
@@ -260,11 +272,10 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     # 3. Vince Almeno 1 Set (+1.5 Set)
     def stima_1plus_set(p_match_pct, forma_sup_pct, n_sup):
         p_m = p_match_pct / 100.0
-        p_3 = prob_3_set / 100.0
         if al_meglio_di == 3:
-            base_1s = p_m + (1.0 - p_m) * p_3
+            base_1s = p_m + (1.0 - p_m) * p3_frac
         else:
-            base_1s = p_m + (1.0 - p_m) * min(0.85, p_3 * 1.55)
+            base_1s = p_m + (1.0 - p_m) * min(0.85, p3_frac * 1.55)
         if n_sup >= 5 and forma_sup_pct >= 70.0:
             base_1s += 0.03
         elif n_sup >= 5 and forma_sup_pct <= 30.0:
@@ -276,24 +287,31 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
 
     soglia_1set = max(72.0, soglia_tip + 7.0)
     if p1_pct < soglia_tip and p1_1set >= soglia_1set:
-        tips.append(f"{g1} Vince Almeno 1 Set / +1.5 ({p1_1set:.0f}%)")
+        tips.append(f"{g1} +1.5 Set / Almeno 1 Set ({p1_1set:.0f}%)")
     if p2_pct < soglia_tip and p2_1set >= soglia_1set:
-        tips.append(f"{g2} Vince Almeno 1 Set / +1.5 ({p2_1set:.0f}%)")
+        tips.append(f"{g2} +1.5 Set / Almeno 1 Set ({p2_1set:.0f}%)")
 
-    # 4. Over / Under Game Totali: (Media Game/Set * 2) + (Prob 3° Set * Media Game/Set_3)
-    p3_frac = prob_3_set / 100.0
+    # 4. Over / Under Game Totali con peso a media game/set, 3° set e equilibrio del match
+    sbilanciamento = abs(p1_pct - p2_pct) / 100.0
+    aggiust_equilibrio = (0.35 - sbilanciamento) * 1.4
     media_set_3 = max(8.5, media_game_set_tot * 0.96)
-    game_attesi_match = (media_game_set_tot * 2.0) + (p3_frac * media_set_3)
+    game_attesi_match = (media_game_set_tot * 2.0) + (p3_frac * media_set_3) + aggiust_equilibrio
+
     if al_meglio_di == 3:
-        if game_attesi_match >= 23.8:
+        if game_attesi_match >= 25.2:
+            tips.append(f"Over 22.5 Game (~{game_attesi_match:.1f} attesi su {superficie})")
+        elif game_attesi_match >= 23.9:
             tips.append(f"Over 21.5 Game (~{game_attesi_match:.1f} attesi su {superficie})")
+        elif game_attesi_match <= 19.8:
+            tips.append(f"Under 21.5 Game (~{game_attesi_match:.1f} attesi su {superficie})")
         elif game_attesi_match <= 21.0:
             tips.append(f"Under 22.5 Game (~{game_attesi_match:.1f} attesi su {superficie})")
 
-    # 5. Sì Tie-Break nel Match
-    sup_tb_bonus = {'Grass': 0.06, 'Hard': 0.02, 'Clay': -0.04}.get(superficie, 0.0)
-    game_tb_adj = max(-0.04, min(0.08, (media_game_set_tot - 9.6) * 0.035))
-    prob_tb_match = max(12.0, min(58.0, (1.0 - ((1.0 - max(0.08, min(0.35, 0.179 + sup_tb_bonus + game_tb_adj))) ** (2.0 + p3_frac))) * 100.0))
+    # 5. Sì Tie-Break nel Match (frequenza storica ~17.9% per set + superficie + intensità game)
+    sup_tb_bonus = {'Grass': 0.065, 'Hard': 0.02, 'Clay': -0.045}.get(superficie, 0.0)
+    game_tb_adj = max(-0.045, min(0.085, (media_game_set_tot - 9.6) * 0.04))
+    prob_tb_set = max(0.07, min(0.36, 0.179 + sup_tb_bonus + game_tb_adj))
+    prob_tb_match = max(12.0, min(60.0, (1.0 - ((1.0 - prob_tb_set) ** (2.0 + p3_frac))) * 100.0))
     if prob_tb_match >= 38.0:
         tips.append(f"Sì Tie-Break Match ({prob_tb_match:.0f}%)")
 
@@ -303,13 +321,17 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     elif (forma2_sup - forma1_sup) >= 25.0 and n2_sup >= 5:
         tips.append(f"Vantaggio forma su {superficie}: {g2} ({forma2_sup:.0f}% vs {forma1_sup:.0f}%)")
 
-    # 7. Value Bet su quote bookmaker inserite
-    if quota_g1 > 1.01 and (p1 * quota_g1) >= 1.06:
-        edge1 = (p1 * quota_g1 - 1.0) * 100
-        tips.append(f"Value Bet {g1} @ {quota_g1:.2f} (+{edge1:.1f}% edge)")
-    if quota_g2 > 1.01 and (p2 * quota_g2) >= 1.06:
-        edge2 = (p2 * quota_g2 - 1.0) * 100
-        tips.append(f"Value Bet {g2} @ {quota_g2:.2f} (+{edge2:.1f}% edge)")
+    # 7. Value Bet su quote bookmaker inserite (con leggero margine di cautela sull'overround)
+    if quota_g1 > 1.01:
+        prob_imp_1 = (1.0 / quota_g1) * 0.96
+        if (p1 - prob_imp_1) >= 0.06:
+            edge1 = ((p1 / (1.0 / quota_g1)) - 1.0) * 100.0
+            tips.append(f"Value Bet {g1} @ {quota_g1:.2f} (+{edge1:.1f}% edge)")
+    if quota_g2 > 1.01:
+        prob_imp_2 = (1.0 / quota_g2) * 0.96
+        if (p2 - prob_imp_2) >= 0.06:
+            edge2 = ((p2 / (1.0 / quota_g2)) - 1.0) * 100.0
+            tips.append(f"Value Bet {g2} @ {quota_g2:.2f} (+{edge2:.1f}% edge)")
 
     return {
         'p1': p1 * 100.0,
