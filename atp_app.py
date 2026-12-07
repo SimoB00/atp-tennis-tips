@@ -404,30 +404,56 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
         'tips': tips
     }
 
+def _poisson_cdf_std(k, mu):
+    if mu is None or np.isnan(mu) or mu <= 0.0:
+        return 1.0
+    if k < 0:
+        return 0.0
+    tot = 0.0
+    term = np.exp(-float(mu))
+    for i in range(int(k) + 1):
+        tot += term
+        term = term * float(mu) / float(i + 1)
+    return float(min(1.0, tot))
+
+
+def _nbinom_cdf_std(k, r, p):
+    if k < 0:
+        return 0.0
+    r_f = float(r)
+    p_f = float(p)
+    q_f = max(0.0, 1.0 - p_f)
+    prob_0 = float(p_f ** r_f)
+    tot = prob_0
+    term = prob_0
+    for i in range(1, int(k) + 1):
+        term = term * ((float(i) + r_f - 1.0) / float(i)) * q_f
+        tot += term
+    return float(min(1.0, tot))
+
+
 def _prob_over_discreto(lam, soglia, dispersione=1.0):
-    """Calcola P(X > soglia) per variabili conteggio tennistiche (con lieve overdispersione per Ace/DF)."""
+    """Calcola P(X > soglia) per variabili conteggio tennistiche (Poisson / Binomiale Negativa senza dipendenze esterne)."""
     if lam is None or np.isnan(lam) or lam <= 0:
         return 0.0
     k_int = int(np.floor(soglia))
     if dispersione <= 1.05:
-        return float((1.0 - poisson.cdf(k_int, lam)) * 100.0)
+        return float((1.0 - _poisson_cdf_std(k_int, lam)) * 100.0)
     r_param = max(0.5, lam / max(0.1, dispersione - 1.0))
     p_param = r_param / (r_param + lam)
-    from scipy.stats import nbinom
-    return float((1.0 - nbinom.cdf(k_int, r_param, p_param)) * 100.0)
+    return float((1.0 - _nbinom_cdf_std(k_int, r_param, p_param)) * 100.0)
 
 
 def _prob_under_discreto(lam, soglia, dispersione=1.0):
-    """Calcola P(X < soglia) per variabili conteggio tennistiche."""
+    """Calcola P(X < soglia) per variabili conteggio tennistiche (Poisson / Binomiale Negativa senza dipendenze esterne)."""
     if lam is None or np.isnan(lam) or lam <= 0:
         return 0.0
     k_int = int(np.floor(soglia - 1e-9))
     if dispersione <= 1.05:
-        return float(poisson.cdf(k_int, lam) * 100.0)
+        return float(_poisson_cdf_std(k_int, lam) * 100.0)
     r_param = max(0.5, lam / max(0.1, dispersione - 1.0))
     p_param = r_param / (r_param + lam)
-    from scipy.stats import nbinom
-    return float(nbinom.cdf(k_int, r_param, p_param) * 100.0)
+    return float(_nbinom_cdf_std(k_int, r_param, p_param) * 100.0)
 
 
 def _stima_stat_servizio_giocatore(df_all, giocatore, superficie, col_v, col_s, fallback_rate_per_game, peso_sup=0.7):
