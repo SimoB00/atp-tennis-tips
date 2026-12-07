@@ -192,7 +192,7 @@ def calcola_rating_elo(df_json_str, k_base=24.0, includi_ritiri=False):
 
     return elo_gen, elo_sup, stats_giocatore, pd.DataFrame(storico_pred)
 
-def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_meglio_di=3, quota_g1=0.0, quota_g2=0.0, soglia_tip=65.0):
+def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_meglio_di=3, quota_g1=0.0, quota_g2=0.0, soglia_tip=65.0, torneo_nome='', peso_torneo=1.0):
     r1_g = elo_gen.get(g1, 1500.0)
     r2_g = elo_gen.get(g2, 1500.0)
     r1_s = elo_sup.get(superficie, {}).get(g1, 1500.0)
@@ -201,7 +201,9 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     r1_blend = 0.5 * r1_g + 0.5 * r1_s
     r2_blend = 0.5 * r2_g + 0.5 * r2_s
 
-    p1 = 1.0 / (1.0 + 10.0 ** ((r2_blend - r1_blend) / 400.0))
+    # Peso torneo: nei tornei più importanti il divario tecnico Elo si esprime con leggera maggiore continuità
+    gap_pesato = (r2_blend - r1_blend) * float(peso_torneo)
+    p1 = 1.0 / (1.0 + 10.0 ** (gap_pesato / 400.0))
     if al_meglio_di == 5:
         p1 = (p1 ** 3) * (1 + 3 * (1 - p1) + 6 * ((1 - p1) ** 2))
     p2 = 1.0 - p1
@@ -612,6 +614,50 @@ def calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match):
         'soglia_brk_g2': soglia_brk_g2, 'p_over_brk_g2': p_over_brk_g2,
     }
 
+def _deduci_contesto_torneo(nome_torneo, superficie_default='Hard'):
+    """Deduce superficie probabile, formato (3 o 5 set) e peso categoria dal nome del torneo ATP."""
+    t = str(nome_torneo or '').lower()
+
+    # Superficie
+    sup = superficie_default
+    if any(k in t for k in ['roland garros', 'french open', 'monte carlo', 'monte-carlo', 'madrid', 'rome', 'internazionali', 'hamburg', 'geneva', 'lyon', 'munich', 'kitzbuhel', 'umag', 'bastad', 'gstaad', 'buenos aires', 'rio', 'santiago', 'cordoba', 'estoril', 'marrakech', 'barcelona', 'bucharest']):
+        sup = 'Clay'
+    elif any(k in t for k in ['wimbledon', 'halle', 'queen', 'queens', 'mallorca', 'eastbourne', 'stuttgart', "'s-hertogenbosch", 'hertogenbosch', 'newport']):
+        sup = 'Grass'
+    elif any(k in t for k in ['australian open', 'us open', 'indian wells', 'miami', 'cincinnati', 'toronto', 'montreal', 'shanghai', 'paris masters', 'rolex paris', 'beijing', 'tokyo', 'vienna', 'basel', 'dubai', 'doha', 'brisbane', 'adelaide', 'auckland', 'hong kong', 'united cup', 'atp finals', 'nitto atp finals', 'acapulco', 'los cabos', 'dallas', 'delray', 'winston-salem', 'metz', 'montpellier', 'marseille', 'rotterdam', 'antwerp', 'stockholm', 'almaty', 'chengdu', 'hangzhou', 'zhuhai']):
+        sup = 'Hard'
+
+    # Formato (Best of 5 per Slam)
+    bo = 5 if any(k in t for k in ['australian open', 'roland garros', 'french open', 'wimbledon', 'us open']) else 3
+
+    # Categoria / Peso torneo
+    if bo == 5:
+        cat = 'Grand Slam'
+        peso_cat = 1.12
+        k_mult = 1.15
+    elif any(k in t for k in ['atp finals', 'nitto atp finals']):
+        cat = 'ATP Finals'
+        peso_cat = 1.10
+        k_mult = 1.12
+    elif any(k in t for k in ['masters 1000', 'indian wells', 'miami', 'monte carlo', 'monte-carlo', 'madrid', 'rome', 'internazionali', 'toronto', 'montreal', 'cincinnati', 'shanghai', 'paris']):
+        cat = 'Masters 1000'
+        peso_cat = 1.06
+        k_mult = 1.08
+    elif 'united cup' in t:
+        cat = 'United Cup'
+        peso_cat = 1.00
+        k_mult = 0.95
+    elif any(k in t for k in ['500', 'beijing', 'tokyo', 'vienna', 'basel', 'dubai', 'acapulco', 'halle', 'queen', 'queens', 'barcelona', 'hamburg', 'rio', 'dallas', 'munich']):
+        cat = 'ATP 500'
+        peso_cat = 1.03
+        k_mult = 1.04
+    else:
+        cat = 'ATP 250 / Tour'
+        peso_cat = 1.00
+        k_mult = 1.00
+
+    return sup, bo, cat, peso_cat, k_mult
+
 def _normalizza_nome_espn_atp(nome_completo):
     """Converte 'Carlos Alcaraz' in 'Alcaraz C.' per abbinarlo al formato tennis-data."""
     parts = str(nome_completo).strip().split()
@@ -651,10 +697,14 @@ def scarica_prossimi_match_atp():
                             except Exception:
                                 data_fmt, ora_fmt = "", ""
                             if p1_raw and p2_raw:
+                                sup_m, bo_m, cat_m, _, _ = _deduci_contesto_torneo(torneo, 'Hard')
                                 partite.append({
                                     'Data': data_fmt,
                                     'Ora': ora_fmt,
                                     'Torneo': torneo,
+                                    'Categoria': cat_m,
+                                    'Superficie': sup_m,
+                                    'Best_Of': bo_m,
                                     'G1_raw': p1_raw,
                                     'G2_raw': p2_raw,
                                     'G1': _normalizza_nome_espn_atp(p1_raw),
@@ -737,12 +787,22 @@ with tab_prossime:
     if prossimi_atp:
         righe_p = []
         for m in prossimi_atp:
-            res_p = analizza_sfida_atp(df_all, elo_gen, elo_sup, m['G1'], m['G2'], superficie='Hard')
+            sup_item = m.get('Superficie', 'Hard')
+            bo_item = int(m.get('Best_Of', 3))
+            cat_item = m.get('Categoria', 'ATP Tour')
+            _, _, _, peso_item, _ = _deduci_contesto_torneo(m.get('Torneo', ''), sup_item)
+            res_p = analizza_sfida_atp(
+                df_all, elo_gen, elo_sup, m['G1'], m['G2'],
+                superficie=sup_item, al_meglio_di=bo_item,
+                soglia_tip=float(soglia_tip_ver),
+                torneo_nome=m.get('Torneo', ''), peso_torneo=peso_item
+            )
             righe_p.append({
                 "Stato": m['Stato'],
                 "Data": m['Data'],
                 "Ora": m['Ora'],
-                "Torneo": m['Torneo'],
+                "Torneo": f"{m['Torneo']} [{cat_item} · BO{bo_item}]",
+                "Sup.": sup_item,
                 "Giocatore 1": f"{m['G1']} ({m['G1_raw']})",
                 "Giocatore 2": f"{m['G2']} ({m['G2_raw']})",
                 "Prob 1": f"{res_p['p1']:.1f}%",
@@ -758,7 +818,7 @@ with tab_confronto:
     def_g1 = "Alcaraz C." if "Alcaraz C." in lista_giocatori else lista_giocatori[0]
     def_g2 = "Sinner J." if "Sinner J." in lista_giocatori else (lista_giocatori[1] if len(lista_giocatori) > 1 else lista_giocatori[0])
 
-    col_c1, col_c2, col_c3, col_c4 = st.columns([2, 2, 1.3, 1.2])
+    col_c1, col_c2, col_c3, col_c4, col_c5 = st.columns([1.9, 1.9, 1.1, 1.1, 1.4])
     with col_c1:
         g1 = st.selectbox("🎾 Giocatore 1", lista_giocatori, index=lista_giocatori.index(def_g1))
     with col_c2:
@@ -767,6 +827,8 @@ with tab_confronto:
         superficie = st.selectbox("🏟️ Superficie", ["Hard", "Clay", "Grass"])
     with col_c4:
         formato = st.selectbox("🏆 Formato", ["Best of 3", "Best of 5"])
+    with col_c5:
+        cat_torneo_sel = st.selectbox("🎖️ Categoria Torneo", ["ATP 250 / Tour", "United Cup", "ATP 500", "Masters 1000", "Grand Slam"])
 
     col_q1, col_q2 = st.columns(2)
     with col_q1:
@@ -779,10 +841,24 @@ with tab_confronto:
         st.stop()
 
     al_meglio = 5 if formato == "Best of 5" else 3
-    res = analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie=superficie, al_meglio_di=al_meglio, quota_g1=q1_in, quota_g2=q2_in, soglia_tip=float(soglia_tip_ver))
+    peso_cat_map = {
+        "Grand Slam": 1.12,
+        "ATP Finals": 1.10,
+        "Masters 1000": 1.06,
+        "ATP 500": 1.03,
+        "United Cup": 1.00,
+        "ATP 250 / Tour": 1.00
+    }
+    peso_cat_sel = peso_cat_map.get(cat_torneo_sel, 1.00)
+    res = analizza_sfida_atp(
+        df_all, elo_gen, elo_sup, g1, g2,
+        superficie=superficie, al_meglio_di=al_meglio,
+        quota_g1=q1_in, quota_g2=q2_in, soglia_tip=float(soglia_tip_ver),
+        torneo_nome=cat_torneo_sel, peso_torneo=peso_cat_sel
+    )
 
     st.divider()
-    st.subheader(f"📊 Probabilità Vittoria ({superficie} — {formato}): {g1} vs {g2}")
+    st.subheader(f"📊 Probabilità Vittoria ({cat_torneo_sel} · {superficie} — {formato}): {g1} vs {g2}")
 
     m1, m2, m3, m4, m5 = st.columns(5)
     m1.metric(f"Vittoria {g1}", f"{res['p1']:.1f}%", f"Quota equa: {res['quota_equa_1']:.2f}")
