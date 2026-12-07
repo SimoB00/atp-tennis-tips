@@ -324,14 +324,12 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     game_attesi_match = (media_game_set_tot * 2.0) + (p3_frac * media_set_3) + aggiust_equilibrio
 
     if al_meglio_di == 3:
-        if game_attesi_match >= 25.2:
-            tips.append(f"Over 22.5 Game (~{game_attesi_match:.1f} attesi su {superficie})")
-        elif game_attesi_match >= 23.9:
-            tips.append(f"Over 21.5 Game (~{game_attesi_match:.1f} attesi su {superficie})")
-        elif game_attesi_match <= 19.8:
-            tips.append(f"Under 21.5 Game (~{game_attesi_match:.1f} attesi su {superficie})")
-        elif game_attesi_match <= 21.0:
-            tips.append(f"Under 22.5 Game (~{game_attesi_match:.1f} attesi su {superficie})")
+        if game_attesi_match >= 23.6:
+            soglia_gm = np.floor(game_attesi_match - 0.8) + 0.5
+            tips.append(f"Over {soglia_gm:.1f} Game (~{game_attesi_match:.1f} attesi su {superficie})")
+        elif game_attesi_match <= 21.4:
+            soglia_gm = np.floor(game_attesi_match + 0.8) + 0.5
+            tips.append(f"Under {soglia_gm:.1f} Game (~{game_attesi_match:.1f} attesi su {superficie})")
 
     # 5. Sì Tie-Break nel Match (frequenza storica ~17.9% per set + superficie + intensità game)
     sup_tb_bonus = {'Grass': 0.065, 'Hard': 0.02, 'Clay': -0.045}.get(superficie, 0.0)
@@ -349,7 +347,7 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
 
     # 6b. Ace, Doppi Falli e Break (modello per game di servizio pesato su superficie e durata attesa)
     st_serv = calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match)
-    soglia_stat_tip = max(58.0, float(soglia_tip) - 5.0)
+    soglia_stat_tip = max(52.0, float(soglia_tip) - 11.0)
 
     if st_serv['p_over_ace_tot'] >= soglia_stat_tip:
         tips.append(f"Over {st_serv['soglia_ace_tot']:.1f} Ace ({st_serv['p_over_ace_tot']:.0f}%, attesi {st_serv['ace_tot_att']:.1f})")
@@ -541,7 +539,7 @@ def _stima_break_giocatore(df_all, giocatore, superficie, fallback_subiti_per_ga
 
 
 def calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match):
-    """Calcola valori attesi (lambda) e probabilità per Ace, Doppi Falli e Break totali e per giocatore."""
+    """Calcola valori attesi (lambda) asimmetrici e probabilità bilanciate per Ace, Doppi Falli e Break."""
     base_ace_g = {'Hard': 0.56, 'Clay': 0.34, 'Grass': 0.64}.get(superficie, 0.50)
     base_df_g = {'Hard': 0.20, 'Clay': 0.19, 'Grass': 0.22}.get(superficie, 0.20)
     base_brk_g = {'Hard': 0.19, 'Clay': 0.24, 'Grass': 0.16}.get(superficie, 0.20)
@@ -558,43 +556,46 @@ def calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match):
     sub1_r, fat1_r = _stima_break_giocatore(df_all, g1, superficie, base_brk_g, base_brk_g)
     sub2_r, fat2_r = _stima_break_giocatore(df_all, g2, superficie, base_brk_g, base_brk_g)
 
-    ace1_att = max(0.5, ace_r1 * (ace_r2 / base_ace_g) * gm1_att)
-    ace2_att = max(0.5, ace_r2 * (ace_r1 / base_ace_g) * gm2_att)
+    # Peso asimmetrico: 75% sul tasso di servizio del giocatore e 25% sull'interazione con l'avversario
+    mult_ace_1 = (0.75 * (ace_r1 / base_ace_g)) + (0.25 * ((ace_r1 / base_ace_g) * (ace_r2 / base_ace_g)))
+    mult_ace_2 = (0.75 * (ace_r2 / base_ace_g)) + (0.25 * ((ace_r2 / base_ace_g) * (ace_r1 / base_ace_g)))
+    ace1_att = max(0.5, base_ace_g * mult_ace_1 * gm1_att)
+    ace2_att = max(0.5, base_ace_g * mult_ace_2 * gm2_att)
     ace_tot_att = ace1_att + ace2_att
 
-    df1_att = max(0.2, df_r1 * (df_r2 / base_df_g) * gm1_att)
-    df2_att = max(0.2, df_r2 * (df_r1 / base_df_g) * gm2_att)
+    mult_df_1 = (0.75 * (df_r1 / base_df_g)) + (0.25 * ((df_r1 / base_df_g) * (df_r2 / base_df_g)))
+    mult_df_2 = (0.75 * (df_r2 / base_df_g)) + (0.25 * ((df_r2 / base_df_g) * (df_r1 / base_df_g)))
+    df1_att = max(0.2, base_df_g * mult_df_1 * gm1_att)
+    df2_att = max(0.2, base_df_g * mult_df_2 * gm2_att)
     df_tot_att = df1_att + df2_att
 
     brk1_sub_att = max(0.2, np.sqrt(sub1_r * fat2_r) * gm1_att)
     brk2_sub_att = max(0.2, np.sqrt(sub2_r * fat1_r) * gm2_att)
     brk_tot_att = brk1_sub_att + brk2_sub_att
 
-    def _soglia_mezza(val_att, delta=-0.5):
-        return max(1.5, np.floor(val_att + delta) + 0.5)
+    # Soglia centrale (floor(lam) + 0.5) così sia Over che Under abbiano probabilità realistiche e comparabili
+    def _soglia_centrale(val_att):
+        return max(1.5, np.floor(val_att) + 0.5)
 
-    soglia_ace_tot = _soglia_mezza(ace_tot_att, -0.5)
-    p_over_ace_tot = _prob_over_discreto(ace_tot_att, soglia_ace_tot, dispersione=3.2)
+    soglia_ace_tot = _soglia_centrale(ace_tot_att)
+    p_over_ace_tot = _prob_over_discreto(ace_tot_att, soglia_ace_tot, dispersione=2.2)
+    p_under_ace_tot = 100.0 - p_over_ace_tot
+    soglia_ace_under = soglia_ace_tot
 
-    soglia_ace_under = _soglia_mezza(ace_tot_att, +1.5)
-    p_under_ace_tot = _prob_under_discreto(ace_tot_att, soglia_ace_under, dispersione=3.2)
+    soglia_df_tot = _soglia_centrale(df_tot_att)
+    p_over_df_tot = _prob_over_discreto(df_tot_att, soglia_df_tot, dispersione=1.5)
+    p_under_df_tot = 100.0 - p_over_df_tot
+    soglia_df_under = soglia_df_tot
 
-    soglia_df_tot = _soglia_mezza(df_tot_att, -0.5)
-    p_over_df_tot = _prob_over_discreto(df_tot_att, soglia_df_tot, dispersione=1.8)
+    soglia_brk_tot = _soglia_centrale(brk_tot_att)
+    p_over_brk_tot = _prob_over_discreto(brk_tot_att, soglia_brk_tot, dispersione=1.15)
+    p_under_brk_tot = 100.0 - p_over_brk_tot
+    soglia_brk_under = soglia_brk_tot
 
-    soglia_df_under = _soglia_mezza(df_tot_att, +1.5)
-    p_under_df_tot = _prob_under_discreto(df_tot_att, soglia_df_under, dispersione=1.8)
-
-    soglia_brk_tot = _soglia_mezza(brk_tot_att, -0.5)
-    p_over_brk_tot = _prob_over_discreto(brk_tot_att, soglia_brk_tot, dispersione=1.2)
-
-    soglia_brk_under = _soglia_mezza(brk_tot_att, +1.5)
-    p_under_brk_tot = _prob_under_discreto(brk_tot_att, soglia_brk_under, dispersione=1.2)
-
-    soglia_brk_g1 = _soglia_mezza(brk2_sub_att, -0.5)
+    soglia_brk_g1 = _soglia_centrale(brk2_sub_att)
     p_over_brk_g1 = _prob_over_discreto(brk2_sub_att, soglia_brk_g1, dispersione=1.15)
 
-    soglia_brk_g2 = _soglia_mezza(brk1_sub_att, -0.5)
+    soglia_brk_g2 = _soglia_centrale(brk1_sub_att)
     p_over_brk_g2 = _prob_over_discreto(brk1_sub_att, soglia_brk_g2, dispersione=1.15)
 
     return {
