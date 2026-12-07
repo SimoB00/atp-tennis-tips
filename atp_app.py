@@ -383,8 +383,13 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
             edge2 = ((p2 / (1.0 / quota_g2)) - 1.0) * 100.0
             tips.append(f"Value Bet {g2} @ {quota_g2:.2f} (+{edge2:.1f}% edge)")
 
+    hold1, brk_ret1, _ = _calcola_hold_e_break_pct(df_all, g1, superficie)
+    hold2, brk_ret2, _ = _calcola_hold_e_break_pct(df_all, g2, superficie)
+
     return {
         **st_serv,
+        'hold1': hold1 * 100.0, 'hold2': hold2 * 100.0,
+        'brk_ret1': brk_ret1 * 100.0, 'brk_ret2': brk_ret2 * 100.0,
         'p1': p1 * 100.0,
         'p2': p2 * 100.0,
         'p1_1set': p1_1set,
@@ -455,6 +460,53 @@ def _prob_under_discreto(lam, soglia, dispersione=1.0):
     p_param = r_param / (r_param + lam)
     return float(_nbinom_cdf_std(k_int, r_param, p_param) * 100.0)
 
+
+def _calcola_hold_e_break_pct(df_all, giocatore, superficie, peso_sup=0.7):
+    """Restituisce % di tenuta al servizio (hold) e % di break effettuati in risposta, con shrinkage."""
+    needed = {'Game_Servizio_V', 'Game_Servizio_S', 'BP_Concessi_V', 'BP_Salvati_V', 'BP_Concessi_S', 'BP_Salvati_S'}
+    if not needed.issubset(set(df_all.columns)):
+        return 0.80, 0.20, 0
+
+    sub_w = df_all[(df_all['Vincitore'] == giocatore) & df_all['Game_Servizio_V'].notna() & (df_all['Game_Servizio_V'] > 0) & df_all['BP_Concessi_V'].notna() & df_all['BP_Salvati_V'].notna()].tail(35).copy()
+    sub_l = df_all[(df_all['Sconfitto'] == giocatore) & df_all['Game_Servizio_S'].notna() & (df_all['Game_Servizio_S'] > 0) & df_all['BP_Concessi_S'].notna() & df_all['BP_Salvati_S'].notna()].tail(35).copy()
+
+    hold_n, hold_d, hold_w = [], [], []
+    brk_n, brk_d, brk_w = [], [], []
+
+    for idx_pos, (_, r) in enumerate(sub_w.iterrows()):
+        wf = (0.5 + 0.5 * ((idx_pos + 1) / max(1, len(sub_w)))) * (1.0 if r.get('Superficie') == superficie else peso_sup)
+        gm_v = float(r['Game_Servizio_V'])
+        brk_sub_v = max(0.0, float(r['BP_Concessi_V']) - float(r['BP_Salvati_V']))
+        hold_n.append(max(0.0, gm_v - brk_sub_v))
+        hold_d.append(gm_v)
+        hold_w.append(wf)
+        if pd.notna(r.get('Game_Servizio_S')) and float(r['Game_Servizio_S']) > 0 and pd.notna(r.get('BP_Concessi_S')) and pd.notna(r.get('BP_Salvati_S')):
+            brk_n.append(max(0.0, float(r['BP_Concessi_S']) - float(r['BP_Salvati_S'])))
+            brk_d.append(float(r['Game_Servizio_S']))
+            brk_w.append(wf)
+
+    for idx_pos, (_, r) in enumerate(sub_l.iterrows()):
+        wf = (0.5 + 0.5 * ((idx_pos + 1) / max(1, len(sub_l)))) * (1.0 if r.get('Superficie') == superficie else peso_sup)
+        gm_s = float(r['Game_Servizio_S'])
+        brk_sub_s = max(0.0, float(r['BP_Concessi_S']) - float(r['BP_Salvati_S']))
+        hold_n.append(max(0.0, gm_s - brk_sub_s))
+        hold_d.append(gm_s)
+        hold_w.append(wf)
+        if pd.notna(r.get('Game_Servizio_V')) and float(r['Game_Servizio_V']) > 0 and pd.notna(r.get('BP_Concessi_V')) and pd.notna(r.get('BP_Salvati_V')):
+            brk_n.append(max(0.0, float(r['BP_Concessi_V']) - float(r['BP_Salvati_V'])))
+            brk_d.append(float(r['Game_Servizio_V']))
+            brk_w.append(wf)
+
+    n_obs = len(hold_d)
+    if n_obs < 4 or sum(hold_d) <= 0:
+        return 0.80, 0.20, n_obs
+
+    hold_est = float(np.sum(np.array(hold_w) * np.array(hold_n)) / np.sum(np.array(hold_w) * np.array(hold_d)))
+    brk_est = float(np.sum(np.array(brk_w) * np.array(brk_n)) / np.sum(np.array(brk_w) * np.array(brk_d))) if sum(brk_d) > 0 else 0.20
+    sh = min(1.0, n_obs / 15.0)
+    hold_fin = max(0.45, min(0.97, sh * hold_est + (1.0 - sh) * 0.80))
+    brk_fin = max(0.03, min(0.55, sh * brk_est + (1.0 - sh) * 0.20))
+    return hold_fin, brk_fin, n_obs
 
 def _stima_stat_servizio_giocatore(df_all, giocatore, superficie, col_v, col_s, fallback_rate_per_game, peso_sup=0.7):
     """Stima il tasso per game di servizio di un giocatore (pesando superficie corrente e forma recente)."""
@@ -896,9 +948,9 @@ with tab_confronto:
     with col_g2:
         st.subheader("📋 Riepilogo Tecnico")
         df_riep = pd.DataFrame({
-            "Indicatore": ["Elo Generale", f"Elo {superficie}", "Elo Combinato", "Forma Ultimi 10", f"Forma {superficie}", "Prob. Almeno 1 Set", "Game Attesi / Tie-Break", "Quota Equa"],
-            g1: [f"{res['r1_g']:.0f}", f"{res['r1_s']:.0f}", f"{res['r1_blend']:.0f}", f"{res['forma1_tot']:.0f}%", f"{res['forma1_sup']:.0f}%", f"{res['p1_1set']:.0f}%", f"{res['game_attesi']:.1f} g | TB {res['prob_tb']:.0f}%", f"{res['quota_equa_1']:.2f}"],
-            g2: [f"{res['r2_g']:.0f}", f"{res['r2_s']:.0f}", f"{res['r2_blend']:.0f}", f"{res['forma2_tot']:.0f}%", f"{res['forma2_sup']:.0f}%", f"{res['p2_1set']:.0f}%", f"{res['game_attesi']:.1f} g | TB {res['prob_tb']:.0f}%", f"{res['quota_equa_2']:.2f}"]
+            "Indicatore": ["Elo Generale", f"Elo {superficie}", "Elo Combinato", "Forma Ultimi 10", f"Forma {superficie}", "Tenuta Servizio (Hold)", "Break in Risposta", "Prob. Almeno 1 Set", "Game Attesi / Tie-Break", "Quota Equa"],
+            g1: [f"{res['r1_g']:.0f}", f"{res['r1_s']:.0f}", f"{res['r1_blend']:.0f}", f"{res['forma1_tot']:.0f}%", f"{res['forma1_sup']:.0f}%", f"{res['hold1']:.1f}%", f"{res['brk_ret1']:.1f}%", f"{res['p1_1set']:.0f}%", f"{res['game_attesi']:.1f} g | TB {res['prob_tb']:.0f}%", f"{res['quota_equa_1']:.2f}"],
+            g2: [f"{res['r2_g']:.0f}", f"{res['r2_s']:.0f}", f"{res['r2_blend']:.0f}", f"{res['forma2_tot']:.0f}%", f"{res['forma2_sup']:.0f}%", f"{res['hold2']:.1f}%", f"{res['brk_ret2']:.1f}%", f"{res['p2_1set']:.0f}%", f"{res['game_attesi']:.1f} g | TB {res['prob_tb']:.0f}%", f"{res['quota_equa_2']:.2f}"]
         })
         st.dataframe(df_riep, hide_index=True, use_container_width=True)
 
@@ -1011,10 +1063,12 @@ with tab_verifica:
         })
 
     perc_ok = (presi_tip / tot_tip * 100.0) if tot_tip > 0 else 0.0
-    vm1, vm2, vm3 = st.columns(3)
+    brier_val = float(np.mean(((df_sub_ver['Prob_V'] / 100.0) - 1.0) ** 2)) if len(df_sub_ver) > 0 else np.nan
+    vm1, vm2, vm3, vm4 = st.columns(4)
     vm1.metric("Tip Valutati", tot_tip)
     vm2.metric("Tip Andati a Segno", presi_tip)
     vm3.metric("Percentuale Successo", f"{perc_ok:.1f}%")
+    vm4.metric("Brier Score (più basso = meglio)", f"{brier_val:.3f}" if pd.notna(brier_val) else "-")
 
     if righe_ver:
         st.dataframe(pd.DataFrame(righe_ver[::-1]), hide_index=True, use_container_width=True)
