@@ -1820,10 +1820,12 @@ with tab_confronto:
 
     with col_g2:
         st.subheader("📋 Riepilogo Tecnico")
+        p_entrambi_1set = max(1.0, min(95.0, (float(res['p1_1set']) / 100.0) * (float(res['p2_1set']) / 100.0) * (1.12 if al_meglio == 5 else 1.18) * 100.0))
+        entrambi_txt = f"{p_entrambi_1set:.0f}% (@{100.0/p_entrambi_1set:.2f})"
         df_riep = pd.DataFrame({
-            "Indicatore": ["Elo Generale", f"Elo {superficie}", "Elo Combinato", "Forma Ultimi 10", f"Forma {superficie}", "Tenuta Servizio (Hold)", "Break in Risposta", "Prob. Almeno 1 Set", "Game Attesi / Tie-Break", "Quota Equa"],
-            g1: [f"{res['r1_g']:.0f}", f"{res['r1_s']:.0f}", f"{res['r1_blend']:.0f}", f"{res['forma1_tot']:.0f}%", f"{res['forma1_sup']:.0f}%", f"{res['hold1']:.1f}%", f"{res['brk_ret1']:.1f}%", f"{res['p1_1set']:.0f}%", f"{res['game_attesi']:.1f} g | TB {res['prob_tb']:.0f}%", f"{res['quota_equa_1']:.2f}"],
-            g2: [f"{res['r2_g']:.0f}", f"{res['r2_s']:.0f}", f"{res['r2_blend']:.0f}", f"{res['forma2_tot']:.0f}%", f"{res['forma2_sup']:.0f}%", f"{res['hold2']:.1f}%", f"{res['brk_ret2']:.1f}%", f"{res['p2_1set']:.0f}%", f"{res['game_attesi']:.1f} g | TB {res['prob_tb']:.0f}%", f"{res['quota_equa_2']:.2f}"]
+            "Indicatore": ["Elo Generale", f"Elo {superficie}", "Elo Combinato", "Forma Ultimi 10", f"Forma {superficie}", "Tenuta Servizio (Hold)", "Break in Risposta", "Prob. Almeno 1 Set", "Entrambi Vincono 1 Set", "Game Attesi / Tie-Break", "Quota Equa"],
+            g1: [f"{res['r1_g']:.0f}", f"{res['r1_s']:.0f}", f"{res['r1_blend']:.0f}", f"{res['forma1_tot']:.0f}%", f"{res['forma1_sup']:.0f}%", f"{res['hold1']:.1f}%", f"{res['brk_ret1']:.1f}%", f"{res['p1_1set']:.0f}%", entrambi_txt, f"{res['game_attesi']:.1f} g | TB {res['prob_tb']:.0f}%", f"{res['quota_equa_1']:.2f}"],
+            g2: [f"{res['r2_g']:.0f}", f"{res['r2_s']:.0f}", f"{res['r2_blend']:.0f}", f"{res['forma2_tot']:.0f}%", f"{res['forma2_sup']:.0f}%", f"{res['hold2']:.1f}%", f"{res['brk_ret2']:.1f}%", f"{res['p2_1set']:.0f}%", entrambi_txt, f"{res['game_attesi']:.1f} g | TB {res['prob_tb']:.0f}%", f"{res['quota_equa_2']:.2f}"]
         })
         st.dataframe(df_riep, hide_index=True, use_container_width=True)
 
