@@ -145,7 +145,7 @@ def calcola_rating_elo(df_json_str, k_base=24.0, includi_ritiri=False):
             p = prob_w
             prob_w = (p ** 3) * (1 + 3 * (1 - p) + 6 * ((1 - p) ** 2))
 
-        # Calcolo game totali e tie-break reali del match (se presenti i parziali dei set)
+        # Calcolo game totali, tie-break e statistiche reali del match (se presenti nel CSV)
         tot_games_real = 0.0
         has_games_real = False
         tb_count_real = 0
@@ -160,13 +160,41 @@ def calcola_rating_elo(df_json_str, k_base=24.0, includi_ritiri=False):
                     if (int(vw) == 7 and int(vl) == 6) or (int(vw) == 6 and int(vl) == 7):
                         tb_count_real += 1
 
+        ace_v_val = pd.to_numeric(df_s['Ace_V'].values[i], errors='coerce') if 'Ace_V' in df_s.columns else np.nan
+        ace_s_val = pd.to_numeric(df_s['Ace_S'].values[i], errors='coerce') if 'Ace_S' in df_s.columns else np.nan
+        ace_tot_real = (float(ace_v_val) + float(ace_s_val)) if (pd.notna(ace_v_val) and pd.notna(ace_s_val)) else np.nan
+
+        df_v_val = pd.to_numeric(df_s['DF_V'].values[i], errors='coerce') if 'DF_V' in df_s.columns else np.nan
+        df_s_val = pd.to_numeric(df_s['DF_S'].values[i], errors='coerce') if 'DF_S' in df_s.columns else np.nan
+        df_tot_real = (float(df_v_val) + float(df_s_val)) if (pd.notna(df_v_val) and pd.notna(df_s_val)) else np.nan
+
+        brk_tot_real = np.nan
+        if {'BP_Concessi_V', 'BP_Salvati_V', 'BP_Concessi_S', 'BP_Salvati_S'}.issubset(set(df_s.columns)):
+            bcv = pd.to_numeric(df_s['BP_Concessi_V'].values[i], errors='coerce')
+            bsv = pd.to_numeric(df_s['BP_Salvati_V'].values[i], errors='coerce')
+            bcs = pd.to_numeric(df_s['BP_Concessi_S'].values[i], errors='coerce')
+            bss = pd.to_numeric(df_s['BP_Salvati_S'].values[i], errors='coerce')
+            if pd.notna(bcv) and pd.notna(bsv) and pd.notna(bcs) and pd.notna(bss):
+                brk_tot_real = max(0.0, float(bcv) - float(bsv)) + max(0.0, float(bcs) - float(bss))
+
+        # Stima pre-match rapida per Game Totali (BO3) e Tie-Break
+        bo_int = int(best_of[i]) if pd.notna(best_of[i]) else 3
+        diff_elo_i = abs(rw_blend - rl_blend)
+        p3_i = max(31.0, min(40.5, 40.0 - (diff_elo_i / 28.0))) / 100.0
+        sbil_i = abs(prob_w - (1.0 - prob_w))
+        agg_eq_i = (0.35 - sbil_i) * 1.4
+        games_att_i = (9.7 * 2.0) + (p3_i * 9.3) + agg_eq_i if bo_int == 3 else np.nan
+        sup_tb_b = {'Grass': 0.065, 'Hard': 0.02, 'Clay': -0.045}.get(sup, 0.0)
+        p_tb_set_i = max(0.07, min(0.36, 0.179 + sup_tb_b))
+        prob_tb_i = max(12.0, min(60.0, (1.0 - ((1.0 - p_tb_set_i) ** (2.0 + p3_i))) * 100.0))
+
         storico_pred.append({
             'Stagione': int(stagioni[i]),
             'Data': date_str[i],
             'Torneo': tornei[i],
             'Superficie': sup,
             'Turno': turni[i],
-            'Al_Meglio_Di': int(best_of[i]) if pd.notna(best_of[i]) else 3,
+            'Al_Meglio_Di': bo_int,
             'Stato_Match': stato,
             'Vincitore': w,
             'Sconfitto': l,
@@ -179,7 +207,12 @@ def calcola_rating_elo(df_json_str, k_base=24.0, includi_ritiri=False):
             'Quota_V': media_v[i],
             'Quota_S': media_s[i],
             'Tot_Games_Real': tot_games_real if has_games_real else np.nan,
-            'TB_Real': tb_count_real if has_games_real else np.nan
+            'Games_Att_BO3': games_att_i,
+            'TB_Real': tb_count_real if has_games_real else np.nan,
+            'Prob_TB_Att': prob_tb_i,
+            'Ace_Tot_Real': ace_tot_real,
+            'DF_Tot_Real': df_tot_real,
+            'Brk_Tot_Real': brk_tot_real
         })
 
         # Aggiornamento Elo
@@ -1251,14 +1284,16 @@ with tab_ranking:
 
 with tab_verifica:
     st.subheader("📈 Verifica Storica dei Tip Suggeriti (Backtest Point-in-Time)")
-    st.caption("Per ogni match concluso il modello usa solo il Rating Elo maturato fino all'istante prima di scendere in campo.")
+    st.caption("Per ogni match concluso il modello usa solo i dati disponibili prima dell'inizio del match. Puoi verificare sia la Vittoria Match sia i mercati Game Totali (BO3) e Tie-Break.")
 
     stagioni_disp = sorted(df_pred_storico['Stagione'].unique().tolist(), reverse=True)
-    col_v1, col_v2 = st.columns([2, 1])
+    col_v1, col_v2, col_v3 = st.columns([2, 1, 1.4])
     with col_v1:
         st_ver = st.selectbox("Seleziona stagione da verificare", stagioni_disp, index=0)
     with col_v2:
         sup_ver = st.selectbox("Filtra superficie", ["Tutte", "Hard", "Clay", "Grass"])
+    with col_v3:
+        merc_ver = st.selectbox("Mercato da verificare", ["Vittoria Match", "Game Totali (BO3)", "Tie-Break Match"])
 
     df_sub_ver = df_pred_storico[df_pred_storico['Stagione'] == st_ver].copy()
     if sup_ver != "Tutte":
@@ -1268,47 +1303,112 @@ with tab_verifica:
     presi_tip = 0
     righe_ver = []
 
-    for _, r in df_sub_ver.iterrows():
-        pv = float(r['Prob_V'])
-        ps = float(r['Prob_S'])
-        stato_m = str(r.get('Stato_Match', 'Completed'))
-        tot_g = r.get('Tot_Games_Real', np.nan)
-        tb_r = r.get('TB_Real', np.nan)
+    if merc_ver == "Vittoria Match":
+        for _, r in df_sub_ver.iterrows():
+            pv = float(r['Prob_V'])
+            ps = float(r['Prob_S'])
+            stato_m = str(r.get('Stato_Match', 'Completed'))
+            tot_g = r.get('Tot_Games_Real', np.nan)
+            tb_r = r.get('TB_Real', np.nan)
 
-        if pv >= soglia_tip_ver:
-            tot_tip += 1
-            presi_tip += 1
-            esito_str = f"✅ {r['Vincitore']} ({pv:.0f}%)"
-        elif ps >= soglia_tip_ver:
-            tot_tip += 1
-            esito_str = f"❌ {r['Sconfitto']} ({ps:.0f}%)"
-        else:
-            esito_str = "➖ Nessun Tip forte"
+            if pv >= soglia_tip_ver:
+                tot_tip += 1
+                presi_tip += 1
+                esito_str = f"✅ {r['Vincitore']} ({pv:.0f}%)"
+            elif ps >= soglia_tip_ver:
+                tot_tip += 1
+                esito_str = f"❌ {r['Sconfitto']} ({ps:.0f}%)"
+            else:
+                esito_str = "➖ Nessun Tip forte"
 
-        if pd.notna(tot_g) and tot_g > 0:
-            tb_txt = " | TB Sì" if (pd.notna(tb_r) and tb_r > 0) else ""
-            esito_str += f" ({int(tot_g)} game{tb_txt})"
-        elif stato_m != 'Completed':
-            esito_str += f" [{stato_m}]"
+            if pd.notna(tot_g) and tot_g > 0:
+                tb_txt = " | TB Sì" if (pd.notna(tb_r) and tb_r > 0) else ""
+                esito_str += f" ({int(tot_g)} game{tb_txt})"
+            elif stato_m != 'Completed':
+                esito_str += f" [{stato_m}]"
 
-        righe_ver.append({
-            "Data": r['Data'],
-            "Torneo": r['Torneo'],
-            "Superficie": r['Superficie'],
-            "Vincitore": r['Vincitore'],
-            "Sconfitto": r['Sconfitto'],
-            "Prob V / S": f"{pv:.0f}% / {ps:.0f}%",
-            "Quota Media V / S": f"{r['Quota_V']:.2f} / {r['Quota_S']:.2f}" if pd.notna(r['Quota_V']) else "-",
-            "Verifica Tip": esito_str
-        })
+            righe_ver.append({
+                "Data": r['Data'],
+                "Torneo": r['Torneo'],
+                "Superficie": r['Superficie'],
+                "Vincitore": r['Vincitore'],
+                "Sconfitto": r['Sconfitto'],
+                "Prob V / S": f"{pv:.0f}% / {ps:.0f}%",
+                "Quota Media V / S": f"{r['Quota_V']:.2f} / {r['Quota_S']:.2f}" if pd.notna(r['Quota_V']) else "-",
+                "Verifica Tip": esito_str
+            })
+        brier_val = float(np.mean(((df_sub_ver['Prob_V'] / 100.0) - 1.0) ** 2)) if len(df_sub_ver) > 0 else np.nan
+        brier_label = "Brier Score (più basso = meglio)"
+
+    elif merc_ver == "Game Totali (BO3)":
+        df_bo3 = df_sub_ver[(df_sub_ver['Al_Meglio_Di'] == 3) & df_sub_ver['Tot_Games_Real'].notna() & df_sub_ver['Games_Att_BO3'].notna()].copy()
+        errs_g = []
+        for _, r in df_bo3.iterrows():
+            g_att = float(r['Games_Att_BO3'])
+            g_real = float(r['Tot_Games_Real'])
+            errs_g.append(abs(g_real - g_att))
+            if g_att >= 23.6:
+                soglia_g = np.floor(g_att - 0.8) + 0.5
+                preso = g_real > soglia_g
+                tot_tip += 1
+                if preso:
+                    presi_tip += 1
+                esito_str = f"{'✅' if preso else '❌'} Over {soglia_g:.1f} (attesi {g_att:.1f} | reali {int(g_real)})"
+            elif g_att <= 21.4:
+                soglia_g = np.floor(g_att + 0.8) + 0.5
+                preso = g_real < soglia_g
+                tot_tip += 1
+                if preso:
+                    presi_tip += 1
+                esito_str = f"{'✅' if preso else '❌'} Under {soglia_g:.1f} (attesi {g_att:.1f} | reali {int(g_real)})"
+            else:
+                esito_str = f"➖ Zona neutra (attesi {g_att:.1f} | reali {int(g_real)})"
+
+            righe_ver.append({
+                "Data": r['Data'],
+                "Torneo": r['Torneo'],
+                "Superficie": r['Superficie'],
+                "Vincitore": r['Vincitore'],
+                "Sconfitto": r['Sconfitto'],
+                "Game Attesi / Reali": f"{g_att:.1f} / {int(g_real)}",
+                "Quota Media V / S": f"{r['Quota_V']:.2f} / {r['Quota_S']:.2f}" if pd.notna(r['Quota_V']) else "-",
+                "Verifica Tip": esito_str
+            })
+        brier_val = float(np.mean(errs_g)) if errs_g else np.nan
+        brier_label = "Errore Medio Game (MAE)"
+
+    else:  # Tie-Break Match
+        df_tb = df_sub_ver[df_sub_ver['TB_Real'].notna() & df_sub_ver['Prob_TB_Att'].notna()].copy()
+        for _, r in df_tb.iterrows():
+            p_tb = float(r['Prob_TB_Att'])
+            tb_si = float(r['TB_Real']) > 0
+            if p_tb >= 38.0:
+                tot_tip += 1
+                if tb_si:
+                    presi_tip += 1
+                esito_str = f"{'✅' if tb_si else '❌'} Sì Tie-Break ({p_tb:.0f}% | Reale: {'Sì' if tb_si else 'No'})"
+            else:
+                esito_str = f"➖ Sotto soglia ({p_tb:.0f}% | Reale: {'Sì' if tb_si else 'No'})"
+
+            righe_ver.append({
+                "Data": r['Data'],
+                "Torneo": r['Torneo'],
+                "Superficie": r['Superficie'],
+                "Vincitore": r['Vincitore'],
+                "Sconfitto": r['Sconfitto'],
+                "Prob TB / Reale": f"{p_tb:.0f}% / {'Sì' if tb_si else 'No'}",
+                "Quota Media V / S": f"{r['Quota_V']:.2f} / {r['Quota_S']:.2f}" if pd.notna(r['Quota_V']) else "-",
+                "Verifica Tip": esito_str
+            })
+        brier_val = float(np.mean(((df_tb['Prob_TB_Att'] / 100.0) - (df_tb['TB_Real'] > 0).astype(float)) ** 2)) if len(df_tb) > 0 else np.nan
+        brier_label = "Brier Score Tie-Break"
 
     perc_ok = (presi_tip / tot_tip * 100.0) if tot_tip > 0 else 0.0
-    brier_val = float(np.mean(((df_sub_ver['Prob_V'] / 100.0) - 1.0) ** 2)) if len(df_sub_ver) > 0 else np.nan
     vm1, vm2, vm3, vm4 = st.columns(4)
     vm1.metric("Tip Valutati", tot_tip)
     vm2.metric("Tip Andati a Segno", presi_tip)
     vm3.metric("Percentuale Successo", f"{perc_ok:.1f}%")
-    vm4.metric("Brier Score (più basso = meglio)", f"{brier_val:.3f}" if pd.notna(brier_val) else "-")
+    vm4.metric(brier_label, f"{brier_val:.3f}" if pd.notna(brier_val) else "-")
 
     if righe_ver:
         st.dataframe(pd.DataFrame(righe_ver[::-1]), hide_index=True, use_container_width=True)
