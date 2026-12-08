@@ -359,7 +359,7 @@ def _stima_aggiustamento_rank_campione(df_all, giocatore, n_match_db):
     scostamento_rk = max(-160.0, min(90.0, scostamento_rk))
     return float(scostamento_rk * peso_mancanza)
 
-def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_meglio_di=3, quota_g1=0.0, quota_g2=0.0, soglia_tip=65.0, torneo_nome='', peso_torneo=1.0, stats_giocatore=None):
+def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_meglio_di=3, quota_g1=0.0, quota_g2=0.0, soglia_tip=65.0, torneo_nome='', peso_torneo=1.0, stats_giocatore=None, formato_4_game=None):
     n_m1 = int((stats_giocatore or {}).get(g1, {}).get('n_match', 0))
     n_m2 = int((stats_giocatore or {}).get(g2, {}).get('n_match', 0))
 
@@ -418,9 +418,16 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
                     games.extend(gl.tolist())
         return float(np.mean(games)) if len(games) >= 6 else 4.85
 
+    is_ng = _is_next_gen_torneo(torneo_nome) if formato_4_game is None else bool(formato_4_game)
+    if is_ng:
+        al_meglio_di = 5
+
     mg1 = media_game_set(g1, superficie)
     mg2 = media_game_set(g2, superficie)
     media_game_set_tot = ((mg1 + mg2) / 2.0) * 2.0
+    if is_ng:
+        # Set ai 4 game (tie-break sul 3-3, No-Ad): media set ~6.2 - 7.1 game invece di ~9.7
+        media_game_set_tot = max(5.8, min(7.4, media_game_set_tot * 0.67))
 
     min_match_sfida = min(n_m1, n_m2)
     soglia_tip_eff = float(soglia_tip)
@@ -494,11 +501,16 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     if p2_pct < soglia_tip_eff and p2_1set >= soglia_1set:
         tips.append(f"{g2} +1.5 Set / Almeno 1 Set ({p2_1set:.0f}%)")
 
-    # 3. Game Totali & Tie-Break
+    # 3. Game Totali & Tie-Break (adattato anche a BO5 e Next Gen set ai 4 game + No-Ad)
     sbilanciamento = abs(p1_pct - p2_pct) / 100.0
-    aggiust_equilibrio = (0.35 - sbilanciamento) * 1.4
-    media_set_3 = max(8.5, media_game_set_tot * 0.96)
-    game_attesi_match = (media_game_set_tot * 2.0) + (p3_frac * media_set_3) + aggiust_equilibrio
+    aggiust_equilibrio = (0.35 - sbilanciamento) * (0.9 if is_ng else 1.4)
+    if al_meglio_di == 5:
+        eq_5 = max(0.0, min(1.0, 1.0 - (sbilanciamento * 1.35)))
+        set_attesi_5 = 3.0 + (eq_5 * 1.65)
+        game_attesi_match = (media_game_set_tot * set_attesi_5) + aggiust_equilibrio
+    else:
+        media_set_3 = max(5.5 if is_ng else 8.5, media_game_set_tot * 0.96)
+        game_attesi_match = (media_game_set_tot * 2.0) + (p3_frac * media_set_3) + aggiust_equilibrio
 
     if al_meglio_di == 3:
         if game_attesi_match >= 23.8:
@@ -509,16 +521,19 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
             tips.append(f"Under {soglia_gm:.1f} Game (~{game_attesi_match:.1f} attesi su {superficie})")
 
     sup_tb_bonus = {'Grass': 0.065, 'Hard': 0.02, 'Clay': -0.045}.get(superficie, 0.0)
-    game_tb_adj = max(-0.045, min(0.085, (media_game_set_tot - 9.6) * 0.04))
-    prob_tb_set = max(0.07, min(0.36, 0.179 + sup_tb_bonus + game_tb_adj))
-    prob_tb_match = max(12.0, min(60.0, (1.0 - ((1.0 - prob_tb_set) ** (2.0 + p3_frac))) * 100.0))
+    base_ref_set = 6.5 if is_ng else 9.6
+    noad_tb_adj = -0.025 if is_ng else 0.0
+    game_tb_adj = max(-0.045, min(0.085, (media_game_set_tot - base_ref_set) * 0.04))
+    prob_tb_set = max(0.06, min(0.36, 0.179 + sup_tb_bonus + game_tb_adj + noad_tb_adj))
+    n_set_tb = 3.6 if (al_meglio_di == 5 and is_ng) else (3.8 if al_meglio_di == 5 else (2.0 + p3_frac))
+    prob_tb_match = max(12.0, min(68.0, (1.0 - ((1.0 - prob_tb_set) ** n_set_tb)) * 100.0))
     if prob_tb_match >= 41.0:
         tips.append(f"Sì Tie-Break Match ({prob_tb_match:.0f}%)")
 
     # 4. Statistiche Servizio & Break (soglia più selettiva per ridurre la varianza)
-    st_serv = calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match)
-    gm_g1 = _stima_game_giocatore(df_all, g1, superficie, p1_pct, p1_1set, game_attesi_match, al_meglio_di=al_meglio_di)
-    gm_g2 = _stima_game_giocatore(df_all, g2, superficie, p2_pct, p2_1set, game_attesi_match, al_meglio_di=al_meglio_di)
+    st_serv = calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match, is_next_gen=is_ng)
+    gm_g1 = _stima_game_giocatore(df_all, g1, superficie, p1_pct, p1_1set, game_attesi_match, al_meglio_di=al_meglio_di, is_next_gen=is_ng)
+    gm_g2 = _stima_game_giocatore(df_all, g2, superficie, p2_pct, p2_1set, game_attesi_match, al_meglio_di=al_meglio_di, is_next_gen=is_ng)
     soglia_stat_tip = max(58.0, float(soglia_tip_eff) - 5.0)
 
     if st_serv['p_over_ace_tot'] >= soglia_stat_tip:
@@ -933,7 +948,7 @@ def _calcola_risultati_esatti_probabili(g1, g2, p1_pct, p2_pct, prob_3_set_pct, 
         })
     return righe
 
-def _stima_game_giocatore(df_all, giocatore, superficie, p_win_pct, p_1plus_set_pct, game_attesi_match, al_meglio_di=3, peso_sup=0.7):
+def _stima_game_giocatore(df_all, giocatore, superficie, p_win_pct, p_1plus_set_pct, game_attesi_match, al_meglio_di=3, peso_sup=0.7, is_next_gen=False):
     """Stima i game totali vinti e i game al servizio attesi per il singolo giocatore nel match."""
     sub_w = df_all[(df_all['Vincitore'] == giocatore) & (df_all['Stato_Match'] == 'Completed')].tail(35).copy()
     sub_l = df_all[(df_all['Sconfitto'] == giocatore) & (df_all['Stato_Match'] == 'Completed')].tail(35).copy()
@@ -989,6 +1004,9 @@ def _stima_game_giocatore(df_all, giocatore, superficie, p_win_pct, p_1plus_set_
         set_att = 2.0 + max(0.15, min(0.95, (1.0 - abs(pw - 0.5) * 1.4) * 0.85))
     else:
         set_att = 3.0 + max(0.25, min(1.85, (1.0 - abs(pw - 0.5) * 1.3) * 1.45))
+    if is_next_gen:
+        w_rate_win = min(4.0, w_rate_win * (4.0 / 6.0))
+        w_rate_loss = min(3.4, w_rate_loss * (3.4 / 4.2))
 
     # Stima game vinti dal giocatore: pesata su probabilità vittoria e tenuta di almeno 1 set
     rate_won_eff = pw * w_rate_win + (1.0 - pw) * w_rate_loss
@@ -1025,7 +1043,7 @@ def _stima_game_giocatore(df_all, giocatore, superficie, p_win_pct, p_1plus_set_
         'p_under_srv': float(p_un_srv),
     }
 
-def calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match):
+def calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match, is_next_gen=False):
     base_ace_g = {'Hard': 0.56, 'Clay': 0.34, 'Grass': 0.64}.get(superficie, 0.50)
     base_df_g = {'Hard': 0.20, 'Clay': 0.19, 'Grass': 0.22}.get(superficie, 0.20)
     base_brk_g = {'Hard': 0.19, 'Clay': 0.24, 'Grass': 0.16}.get(superficie, 0.20)
@@ -1056,8 +1074,9 @@ def calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match):
     df2_att = max(0.2, df_r2 * gm2_att)
     df_tot_att = df1_att + df2_att
 
-    brk1_sub_att = max(0.2, np.sqrt(sub1_r * fat2_r) * gm1_att)
-    brk2_sub_att = max(0.2, np.sqrt(sub2_r * fat1_r) * gm2_att)
+    noad_brk_mult = 1.06 if is_next_gen else 1.0
+    brk1_sub_att = max(0.2, np.sqrt(sub1_r * fat2_r) * gm1_att * noad_brk_mult)
+    brk2_sub_att = max(0.2, np.sqrt(sub2_r * fat1_r) * gm2_att * noad_brk_mult)
     brk_tot_att = brk1_sub_att + brk2_sub_att
 
     def _soglia_centrale(val_att):
@@ -1098,6 +1117,10 @@ def calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match):
         'soglia_brk_g2': soglia_brk_g2, 'p_over_brk_g2': p_over_brk_g2,
     }
 
+def _is_next_gen_torneo(torneo_nome=''):
+    t = str(torneo_nome or '').lower()
+    return ('next gen' in t)
+
 def _deduci_contesto_torneo(nome_torneo, superficie_default='Hard'):
     t = str(nome_torneo or '').lower()
 
@@ -1109,7 +1132,7 @@ def _deduci_contesto_torneo(nome_torneo, superficie_default='Hard'):
     elif any(k in t for k in ['australian open', 'us open', 'indian wells', 'miami', 'cincinnati', 'toronto', 'montreal', 'shanghai', 'paris masters', 'rolex paris', 'beijing', 'tokyo', 'vienna', 'basel', 'dubai', 'doha', 'brisbane', 'adelaide', 'auckland', 'hong kong', 'united cup', 'atp finals', 'nitto atp finals', 'acapulco', 'los cabos', 'dallas', 'delray', 'winston-salem', 'metz', 'montpellier', 'marseille', 'rotterdam', 'antwerp', 'stockholm', 'almaty', 'chengdu', 'hangzhou', 'zhuhai']):
         sup = 'Hard'
 
-    bo = 5 if any(k in t for k in ['australian open', 'roland garros', 'french open', 'wimbledon', 'us open']) else 3
+    bo = 5 if (any(k in t for k in ['australian open', 'roland garros', 'french open', 'wimbledon', 'us open']) or ('next gen' in t)) else 3
 
     if bo == 5:
         cat = 'Grand Slam'
@@ -1290,12 +1313,13 @@ with tab_prossime:
             bo_item = int(m.get('Best_Of', 3))
             cat_item = m.get('Categoria', 'ATP Tour')
             _, _, _, peso_item, _ = _deduci_contesto_torneo(m.get('Torneo', ''), sup_item)
+            is_ng_item = _is_next_gen_torneo(m.get('Torneo', ''))
             res_p = analizza_sfida_atp(
                 df_all, elo_gen, elo_sup, m['G1'], m['G2'],
-                superficie=sup_item, al_meglio_di=bo_item,
+                superficie=sup_item, al_meglio_di=(5 if is_ng_item else bo_item),
                 soglia_tip=float(soglia_tip_ver),
                 torneo_nome=m.get('Torneo', ''), peso_torneo=peso_item,
-                stats_giocatore=stats_giocatore
+                stats_giocatore=stats_giocatore, formato_4_game=is_ng_item
             )
             righe_p.append({
                 "Stato": m['Stato'],
@@ -1409,7 +1433,8 @@ with tab_confronto:
         st.warning("Seleziona due giocatori diversi per avviare il confronto.")
         st.stop()
 
-    al_meglio = 5 if formato == "Best of 5" else 3
+    is_ng_sel = (cat_torneo_sel == "Next Gen ATP Finals")
+    al_meglio = 5 if (formato == "Best of 5" or is_ng_sel) else 3
     peso_cat_map = {
         "Grand Slam": 1.12,
         "ATP Finals": 1.10,
@@ -1425,7 +1450,7 @@ with tab_confronto:
         superficie=superficie, al_meglio_di=al_meglio,
         quota_g1=q1_in, quota_g2=q2_in, soglia_tip=float(soglia_tip_ver),
         torneo_nome=cat_torneo_sel, peso_torneo=peso_cat_sel,
-        stats_giocatore=stats_giocatore
+        stats_giocatore=stats_giocatore, formato_4_game=is_ng_sel
     )
 
     st.divider()
@@ -1434,7 +1459,10 @@ with tab_confronto:
             f"⚠️ Campione storico limitato nel database: **{g1}** ha **{res['n_match_1']}** match registrati e **{g2}** ha **{res['n_match_2']}** match registrati. "
             f"In sfide con pochi match nello storico (es. tornei giovanili/Next Gen o giocatori emergenti), il modello alza automaticamente la soglia dei Tip a **{res['soglia_tip_eff']:.0f}%** e riduce la cautela sulla Singola Top: prendi comunque le percentuali con cautela e confrontale con le quote reali."
         )
-    st.subheader(f"📊 Probabilità Vittoria ({cat_torneo_sel} · {superficie} — {formato}): {g1} vs {g2}")
+    formato_eff_lbl = "Best of 5 · Set ai 4 game (TB sul 3-3) · No-Ad" if is_ng_sel else formato
+    st.subheader(f"📊 Probabilità Vittoria ({cat_torneo_sel} · {superficie} — {formato_eff_lbl}): {g1} vs {g2}")
+    if is_ng_sel:
+        st.caption("⚡ Regole Next Gen ATP Finals attive: match al meglio dei 5 set, primo ai 4 game (vantaggio di 2 o tie-break a 7 punti sul 3-3), No-Ad scoring sul 40-40 e stime game/break adattate.")
 
     m1, m2, m3, m4, m5 = st.columns(5)
     m1.metric(f"Vittoria {g1}", f"{res['p1']:.1f}%", f"Quota equa: {res['quota_equa_1']:.2f}")
