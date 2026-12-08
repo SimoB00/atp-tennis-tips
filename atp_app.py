@@ -940,6 +940,10 @@ with tab_confronto:
         if scelta_rapida != "— Selezione manuale —":
             match_sel = prossimi_atp[opzioni_match.index(scelta_rapida) - 1]
 
+    lista_sup = ["Hard", "Clay", "Grass"]
+    lista_fmt = ["Best of 3", "Best of 5"]
+    lista_cat = ["ATP 250 / Tour", "Next Gen ATP Finals", "United Cup", "ATP 500", "Masters 1000", "ATP Finals", "Grand Slam"]
+
     if match_sel:
         def_g1 = match_sel['G1']
         def_g2 = match_sel['G2']
@@ -953,23 +957,41 @@ with tab_confronto:
         def_fmt = "Best of 3"
         def_cat = "ATP 250 / Tour"
 
-    lista_sup = ["Hard", "Clay", "Grass"]
-    lista_fmt = ["Best of 3", "Best of 5"]
-    lista_cat = ["ATP 250 / Tour", "Next Gen ATP Finals", "United Cup", "ATP 500", "Masters 1000", "ATP Finals", "Grand Slam"]
     if def_cat not in lista_cat:
         def_cat = "ATP 250 / Tour"
 
+    # Sincronizza i valori in session_state quando cambia la partita rapida selezionata
+    match_key_corrente = scelta_rapida if prossimi_atp else "manuale"
+    if st.session_state.get("_atp_last_match_sel") != match_key_corrente:
+        st.session_state["_atp_last_match_sel"] = match_key_corrente
+        st.session_state["_atp_g1"] = def_g1
+        st.session_state["_atp_g2"] = def_g2
+        st.session_state["_atp_sup"] = def_sup
+        st.session_state["_atp_fmt"] = def_fmt
+        st.session_state["_atp_cat"] = def_cat
+
+    if st.session_state.get("_atp_g1") not in lista_giocatori_completa:
+        st.session_state["_atp_g1"] = def_g1
+    if st.session_state.get("_atp_g2") not in lista_giocatori_completa:
+        st.session_state["_atp_g2"] = def_g2
+    if st.session_state.get("_atp_sup") not in lista_sup:
+        st.session_state["_atp_sup"] = def_sup
+    if st.session_state.get("_atp_fmt") not in lista_fmt:
+        st.session_state["_atp_fmt"] = def_fmt
+    if st.session_state.get("_atp_cat") not in lista_cat:
+        st.session_state["_atp_cat"] = def_cat
+
     col_c1, col_c2, col_c3, col_c4, col_c5 = st.columns([1.9, 1.9, 1.1, 1.1, 1.4])
     with col_c1:
-        g1 = st.selectbox("🎾 Giocatore 1", lista_giocatori_completa, index=lista_giocatori_completa.index(def_g1))
+        g1 = st.selectbox("🎾 Giocatore 1", lista_giocatori_completa, key="_atp_g1")
     with col_c2:
-        g2 = st.selectbox("🎾 Giocatore 2", lista_giocatori_completa, index=lista_giocatori_completa.index(def_g2))
+        g2 = st.selectbox("🎾 Giocatore 2", lista_giocatori_completa, key="_atp_g2")
     with col_c3:
-        superficie = st.selectbox("🏟️ Superficie", lista_sup, index=lista_sup.index(def_sup))
+        superficie = st.selectbox("🏟️ Superficie", lista_sup, key="_atp_sup")
     with col_c4:
-        formato = st.selectbox("🏆 Formato", lista_fmt, index=lista_fmt.index(def_fmt))
+        formato = st.selectbox("🏆 Formato", lista_fmt, key="_atp_fmt")
     with col_c5:
-        cat_torneo_sel = st.selectbox("🎖️ Categoria Torneo", lista_cat, index=lista_cat.index(def_cat))
+        cat_torneo_sel = st.selectbox("🎖️ Categoria Torneo", lista_cat, key="_atp_cat")
 
     col_q1, col_q2 = st.columns(2)
     with col_q1:
