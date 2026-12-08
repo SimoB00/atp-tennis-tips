@@ -662,6 +662,7 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
         'n_match_1': n_m1,
         'n_match_2': n_m2,
         'basso_campione': (n_m1 < 10 or n_m2 < 10),
+        'risultati_fissi': _calcola_risultati_esatti_probabili(g1, g2, p1_pct, p2_pct, prob_3_set, al_meglio_di=al_meglio_di),
         'gm_g1': gm_g1,
         'gm_g2': gm_g2,
         'soglia_tip_eff': soglia_tip_eff,
@@ -847,6 +848,57 @@ def _stima_break_giocatore(df_all, giocatore, superficie, fallback_subiti_per_ga
         rate_fat = max(0.02, sh * r_f + (1.0 - sh) * fallback_fatti_per_game)
 
     return rate_sub, rate_fat
+
+def _calcola_risultati_esatti_probabili(g1, g2, p1_pct, p2_pct, prob_3_set_pct, al_meglio_di=3):
+    """Calcola una distribuzione normalizzata dei risultati esatti per set (BO3 o BO5)."""
+    p1 = max(0.02, min(0.98, float(p1_pct) / 100.0))
+    p2 = 1.0 - p1
+    p3 = max(0.08, min(0.65, float(prob_3_set_pct) / 100.0))
+
+    if al_meglio_di == 3:
+        # In BO3, quota di match decisi al 3° set legata a p3 e all'equilibrio del match
+        eq_f = max(0.4, 1.0 - abs(p1 - p2) * 1.1)
+        share_3s = max(0.10, min(0.55, p3 * 0.85 * eq_f + 0.06))
+        share_2s = 1.0 - share_3s
+
+        # Peso relativo tra 2-0 e 2-1 per ciascun giocatore
+        # Più è alto p1, più pesa il 2-0 rispetto al 2-1
+        w_20_1 = p1 * (1.0 - share_3s * 0.65)
+        w_21_1 = p1 * (share_3s * 0.75 + 0.12)
+        w_20_2 = p2 * (1.0 - share_3s * 0.65)
+        w_21_2 = p2 * (share_3s * 0.75 + 0.12)
+
+        raw = {
+            f"2-0 {g1}": w_20_1,
+            f"2-1 {g1}": w_21_1,
+            f"2-1 {g2}": w_21_2,
+            f"2-0 {g2}": w_20_2,
+        }
+    else:
+        # In BO5, combinazioni 3-0, 3-1, 3-2 per ciascun giocatore
+        dec_share = max(0.08, min(0.36, p3 * 0.55))
+        mid_share = max(0.18, min(0.44, 0.30 - abs(p1 - p2) * 0.12))
+
+        raw = {
+            f"3-0 {g1}": (p1 ** 1.35) * max(0.25, 1.0 - mid_share - dec_share),
+            f"3-1 {g1}": p1 * mid_share,
+            f"3-2 {g1}": p1 * dec_share,
+            f"3-2 {g2}": p2 * dec_share,
+            f"3-1 {g2}": p2 * mid_share,
+            f"3-0 {g2}": (p2 ** 1.35) * max(0.25, 1.0 - mid_share - dec_share),
+        }
+
+    tot = sum(raw.values())
+    righe = []
+    for esito, val in sorted(raw.items(), key=lambda x: x[1], reverse=True):
+        prob_pct = (val / tot) * 100.0 if tot > 0 else 0.0
+        quota_eq = (100.0 / prob_pct) if prob_pct >= 1.0 else 99.0
+        righe.append({
+            "Risultato Esatto": esito,
+            "Probabilità": f"{prob_pct:.1f}%",
+            "Quota Equa": f"@{quota_eq:.2f}"
+        })
+    return righe
 
 def _stima_game_giocatore(df_all, giocatore, superficie, p_win_pct, p_1plus_set_pct, game_attesi_match, al_meglio_di=3, peso_sup=0.7):
     """Stima i game totali vinti e i game al servizio attesi per il singolo giocatore nel match."""
@@ -1420,6 +1472,9 @@ with tab_confronto:
             g2: [f"{res['r2_g']:.0f}", f"{res['r2_s']:.0f}", f"{res['r2_blend']:.0f}", f"{res['forma2_tot']:.0f}%", f"{res['forma2_sup']:.0f}%", f"{res['hold2']:.1f}%", f"{res['brk_ret2']:.1f}%", f"{res['p2_1set']:.0f}%", f"{res['game_attesi']:.1f} g | TB {res['prob_tb']:.0f}%", f"{res['quota_equa_2']:.2f}"]
         })
         st.dataframe(df_riep, hide_index=True, use_container_width=True)
+
+    st.subheader("🎯 Risultati Fissi Probabili")
+    st.dataframe(pd.DataFrame(res['risultati_fissi']), hide_index=True, use_container_width=True)
 
     st.subheader("🎾 Statistiche Attese Servizio & Break (Ace, DF, Break)")
     df_serv_box = pd.DataFrame({
