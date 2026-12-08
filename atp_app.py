@@ -534,6 +534,7 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     st_serv = calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match, is_next_gen=is_ng)
     gm_g1 = _stima_game_giocatore(df_all, g1, superficie, p1_pct, p1_1set, game_attesi_match, al_meglio_di=al_meglio_di, is_next_gen=is_ng)
     gm_g2 = _stima_game_giocatore(df_all, g2, superficie, p2_pct, p2_1set, game_attesi_match, al_meglio_di=al_meglio_di, is_next_gen=is_ng)
+    hcp_info = _calcola_handicap_games(g1, g2, gm_g1, gm_g2, p1_pct, p2_pct, game_attesi_match, al_meglio_di=al_meglio_di, is_next_gen=is_ng)
     soglia_stat_tip = max(58.0, float(soglia_tip_eff) - 5.0)
 
     if st_serv['p_over_ace_tot'] >= soglia_stat_tip:
@@ -647,6 +648,7 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     candidati_singola.append(("Game Servizio", f"{g1} Under {gm_g1['soglia_srv']:.1f} Game Servizio (attesi {gm_g1['game_srv_att']:.1f})", gm_g1['p_under_srv']))
     candidati_singola.append(("Game Servizio", f"{g2} Over {gm_g2['soglia_srv']:.1f} Game Servizio (attesi {gm_g2['game_srv_att']:.1f})", gm_g2['p_over_srv']))
     candidati_singola.append(("Game Servizio", f"{g2} Under {gm_g2['soglia_srv']:.1f} Game Servizio (attesi {gm_g2['game_srv_att']:.1f})", gm_g2['p_under_srv']))
+    candidati_singola.extend(hcp_info['candidati'])
 
     candidati_pesati = []
     for merc, lbl, pr in candidati_singola:
@@ -711,6 +713,7 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
         'n_match_2': n_m2,
         'basso_campione': (n_m1 < 10 or n_m2 < 10),
         'risultati_fissi': _calcola_risultati_esatti_probabili(g1, g2, p1_pct, p2_pct, prob_3_set, al_meglio_di=al_meglio_di),
+        'handicap_games': hcp_info,
         'gm_g1': gm_g1,
         'gm_g2': gm_g2,
         'soglia_tip_eff': soglia_tip_eff,
@@ -896,6 +899,73 @@ def _stima_break_giocatore(df_all, giocatore, superficie, fallback_subiti_per_ga
         rate_fat = max(0.02, sh * r_f + (1.0 - sh) * fallback_fatti_per_game)
 
     return rate_sub, rate_fat
+
+def _norm_cdf_std(z):
+    return float(0.5 * (1.0 + np.math.erf(float(z) / np.sqrt(2.0)))) if hasattr(np, 'math') else float(0.5 * (1.0 + __import__('math').erf(float(z) / __import__('math').sqrt(2.0))))
+
+def _calcola_handicap_games(g1, g2, gm_g1, gm_g2, p1_pct, p2_pct, game_attesi_match, al_meglio_di=3, is_next_gen=False):
+    """Calcola probabilità e quote eque per le principali linee di Handicap Game (es. -2.5 / +2.5)."""
+    gv1 = float(gm_g1['game_vinti_att'])
+    gv2 = float(gm_g2['game_vinti_att'])
+    # Coerenza con i game totali attesi del match
+    scale_tot = (float(game_attesi_match) / max(1.0, gv1 + gv2)) if game_attesi_match and game_attesi_match > 0 else 1.0
+    gv1_s = gv1 * scale_tot
+    gv2_s = gv2 * scale_tot
+
+    # Differenza attesa di game: (game vinti g1) - (game vinti g2)
+    # Se g1 ha handicap -H (es. -2.5), copre se (gv1 - gv2) > H
+    mu_diff = gv1_s - gv2_s
+
+    if is_next_gen:
+        sd_diff = 2.75
+        linee_base = [1.5, 2.5, 3.5, 4.5]
+    elif al_meglio_di == 5:
+        sd_diff = 5.10
+        linee_base = [2.5, 3.5, 4.5, 5.5, 6.5, 7.5]
+    else:
+        sd_diff = 3.85
+        linee_base = [1.5, 2.5, 3.5, 4.5, 5.5]
+
+    # Sceglie le 3 linee più centrali rispetto |mu_diff|
+    linee_ord = sorted(linee_base, key=lambda x: abs(x - abs(mu_diff)))[:3]
+    linee_ord = sorted(linee_ord)
+
+    righe = []
+    tips_hcp = []
+    cand_hcp = []
+
+    for h in linee_ord:
+        # g1 con handicap -h: vince handicap se (g1 - g2) > h  => P(diff > h) = 1 - Phi((h - mu_diff)/sd_diff)
+        z_g1_meno = (h - mu_diff) / sd_diff
+        p_g1_meno = max(3.0, min(97.0, (1.0 - _norm_cdf_std(z_g1_meno)) * 100.0))
+
+        # g2 con handicap -h: vince handicap se (g2 - g1) > h  => P(diff < -h) = Phi((-h - mu_diff)/sd_diff)
+        z_g2_meno = (-h - mu_diff) / sd_diff
+        p_g2_meno = max(3.0, min(97.0, _norm_cdf_std(z_g2_meno) * 100.0))
+
+        # Complementari (+h)
+        p_g1_piu = 100.0 - p_g2_meno
+        p_g2_piu = 100.0 - p_g1_meno
+
+        righe.append({
+            "Linea": f"±{h:.1f} Game",
+            f"{g1} (-{h:.1f})": f"{p_g1_meno:.1f}% (@{100.0/max(1.0, p_g1_meno):.2f})",
+            f"{g1} (+{h:.1f})": f"{p_g1_piu:.1f}% (@{100.0/max(1.0, p_g1_piu):.2f})",
+            f"{g2} (-{h:.1f})": f"{p_g2_meno:.1f}% (@{100.0/max(1.0, p_g2_meno):.2f})",
+            f"{g2} (+{h:.1f})": f"{p_g2_piu:.1f}% (@{100.0/max(1.0, p_g2_piu):.2f})",
+        })
+
+        cand_hcp.append(("Handicap Game", f"{g1} -{h:.1f} Game", p_g1_meno))
+        cand_hcp.append(("Handicap Game", f"{g1} +{h:.1f} Game", p_g1_piu))
+        cand_hcp.append(("Handicap Game", f"{g2} -{h:.1f} Game", p_g2_meno))
+        cand_hcp.append(("Handicap Game", f"{g2} +{h:.1f} Game", p_g2_piu))
+
+    return {
+        "diff_game_att": float(mu_diff),
+        "righe": righe,
+        "candidati": cand_hcp,
+        "tips": tips_hcp
+    }
 
 def _calcola_risultati_esatti_probabili(g1, g2, p1_pct, p2_pct, prob_3_set_pct, al_meglio_di=3):
     """Calcola una distribuzione normalizzata dei risultati esatti per set (BO3 o BO5)."""
@@ -1532,6 +1602,14 @@ with tab_confronto:
             g2: [f"{res['r2_g']:.0f}", f"{res['r2_s']:.0f}", f"{res['r2_blend']:.0f}", f"{res['forma2_tot']:.0f}%", f"{res['forma2_sup']:.0f}%", f"{res['hold2']:.1f}%", f"{res['brk_ret2']:.1f}%", f"{res['p2_1set']:.0f}%", f"{res['game_attesi']:.1f} g | TB {res['prob_tb']:.0f}%", f"{res['quota_equa_2']:.2f}"]
         })
         st.dataframe(df_riep, hide_index=True, use_container_width=True)
+
+    st.subheader("⚖️ Handicap Game")
+    hcp_data = res.get('handicap_games') or {}
+    if hcp_data.get('righe'):
+        diff_g_val = hcp_data.get('diff_game_att', 0.0)
+        leader_g = g1 if diff_g_val >= 0 else g2
+        st.caption(f"Differenza game vinti attesa: **{leader_g} {abs(diff_g_val):+.1f} game** · Probabilità e quote eque per le linee principali.")
+        st.dataframe(pd.DataFrame(hcp_data['righe']), hide_index=True, use_container_width=True)
 
     st.subheader("🎯 Risultati Fissi Probabili")
     st.dataframe(pd.DataFrame(res['risultati_fissi']), hide_index=True, use_container_width=True)
