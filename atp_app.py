@@ -499,10 +499,13 @@ def _prob_over_discreto(lam, soglia, dispersione=1.0):
 
 
 def _prob_under_discreto(lam, soglia, dispersione=1.0):
-    """Calcola P(X < soglia) per variabili conteggio tennistiche (Poisson / Binomiale Negativa senza dipendenze esterne)."""
+    """Calcola P(X <= soglia) per soglie intere o P(X < soglia) per soglie decimali (es. .5)."""
     if lam is None or np.isnan(lam) or lam <= 0:
         return 0.0
-    k_int = int(np.floor(soglia - 1e-9))
+    if abs(soglia - round(soglia)) < 1e-9:
+        k_int = int(round(soglia))
+    else:
+        k_int = int(np.floor(soglia))
     if dispersione <= 1.05:
         return float(_poisson_cdf_std(k_int, lam) * 100.0)
     r_param = max(0.5, lam / max(0.1, dispersione - 1.0))
@@ -558,27 +561,32 @@ def _calcola_hold_e_break_pct(df_all, giocatore, superficie, peso_sup=0.7):
     return hold_fin, brk_fin, n_obs
 
 def _stima_stat_servizio_giocatore(df_all, giocatore, superficie, col_v, col_s, fallback_rate_per_game, peso_sup=0.7):
-    """Stima il tasso per game di servizio di un giocatore (pesando superficie corrente e forma recente)."""
+    """Stima il tasso per game di servizio di un giocatore in ordine cronologico (ultimi 40 match con dato presente)."""
     has_cols = (col_v in df_all.columns) and (col_s in df_all.columns) and ('Game_Servizio_V' in df_all.columns) and ('Game_Servizio_S' in df_all.columns)
     if not has_cols:
         return fallback_rate_per_game, 0
 
-    sub_w = df_all[(df_all['Vincitore'] == giocatore) & df_all[col_v].notna() & df_all['Game_Servizio_V'].notna() & (df_all['Game_Servizio_V'] > 0)].tail(35).copy()
-    sub_l = df_all[(df_all['Sconfitto'] == giocatore) & df_all[col_s].notna() & df_all['Game_Servizio_S'].notna() & (df_all['Game_Servizio_S'] > 0)].tail(35).copy()
+    mask_v = (df_all['Vincitore'] == giocatore) & df_all[col_v].notna() & df_all['Game_Servizio_V'].notna() & (df_all['Game_Servizio_V'] > 0)
+    mask_s = (df_all['Sconfitto'] == giocatore) & df_all[col_s].notna() & df_all['Game_Servizio_S'].notna() & (df_all['Game_Servizio_S'] > 0)
+    sub = df_all[mask_v | mask_s].tail(40).copy()
 
     val_list, gm_list, w_list = [], [], []
-    for idx_pos, (_, r) in enumerate(sub_w.iterrows()):
-        rec_w = 0.5 + 0.5 * ((idx_pos + 1) / max(1, len(sub_w)))
+    n_sub = len(sub)
+    for idx_pos, (_, r) in enumerate(sub.iterrows()):
+        is_w = (r['Vincitore'] == giocatore) and pd.notna(r[col_v]) and pd.notna(r['Game_Servizio_V']) and float(r['Game_Servizio_V']) > 0
+        is_l = (r['Sconfitto'] == giocatore) and pd.notna(r[col_s]) and pd.notna(r['Game_Servizio_S']) and float(r['Game_Servizio_S']) > 0
+        if is_w:
+            val_i = float(r[col_v])
+            gm_i = float(r['Game_Servizio_V'])
+        elif is_l:
+            val_i = float(r[col_s])
+            gm_i = float(r['Game_Servizio_S'])
+        else:
+            continue
+        rec_w = 0.5 + 0.5 * ((idx_pos + 1) / max(1, n_sub))
         sup_w = 1.0 if r.get('Superficie') == superficie else peso_sup
-        val_list.append(float(r[col_v]))
-        gm_list.append(float(r['Game_Servizio_V']))
-        w_list.append(rec_w * sup_w)
-
-    for idx_pos, (_, r) in enumerate(sub_l.iterrows()):
-        rec_w = 0.5 + 0.5 * ((idx_pos + 1) / max(1, len(sub_l)))
-        sup_w = 1.0 if r.get('Superficie') == superficie else peso_sup
-        val_list.append(float(r[col_s]))
-        gm_list.append(float(r['Game_Servizio_S']))
+        val_list.append(val_i)
+        gm_list.append(gm_i)
         w_list.append(rec_w * sup_w)
 
     n_obs = len(val_list)
@@ -642,13 +650,20 @@ def _stima_break_giocatore(df_all, giocatore, superficie, fallback_subiti_per_ga
 
 
 def calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match):
-    """Calcola valori attesi (lambda) asimmetrici e probabilità bilanciate per Ace, Doppi Falli e Break."""
+    """Calcola valori attesi (lambda) per Ace, Doppi Falli e Break in base ai tassi per game di servizio."""
     base_ace_g = {'Hard': 0.56, 'Clay': 0.34, 'Grass': 0.64}.get(superficie, 0.50)
     base_df_g = {'Hard': 0.20, 'Clay': 0.19, 'Grass': 0.22}.get(superficie, 0.20)
     base_brk_g = {'Hard': 0.19, 'Clay': 0.24, 'Grass': 0.16}.get(superficie, 0.20)
 
-    gm1_att = max(6.0, game_attesi_match * 0.48)
-    gm2_att = max(6.0, game_attesi_match * 0.48)
+    hold1, _, _ = _calcola_hold_e_break_pct(df_all, g1, superficie)
+    hold2, _, _ = _calcola_hold_e_break_pct(df_all, g2, superficie)
+
+    # I giocatori che tengono meglio il servizio tendono a giocare più game di servizio a parità di game totali
+    tot_hold = max(0.5, hold1 + hold2)
+    quota_gm1 = 0.42 + 0.12 * (hold1 / tot_hold)
+    quota_gm2 = 0.42 + 0.12 * (hold2 / tot_hold)
+    gm1_att = max(6.0, game_attesi_match * quota_gm1)
+    gm2_att = max(6.0, game_attesi_match * quota_gm2)
 
     ace_r1, _ = _stima_stat_servizio_giocatore(df_all, g1, superficie, 'Ace_V', 'Ace_S', base_ace_g)
     ace_r2, _ = _stima_stat_servizio_giocatore(df_all, g2, superficie, 'Ace_V', 'Ace_S', base_ace_g)
@@ -659,17 +674,13 @@ def calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match):
     sub1_r, fat1_r = _stima_break_giocatore(df_all, g1, superficie, base_brk_g, base_brk_g)
     sub2_r, fat2_r = _stima_break_giocatore(df_all, g2, superficie, base_brk_g, base_brk_g)
 
-    # Peso asimmetrico: 75% sul tasso di servizio del giocatore e 25% sull'interazione con l'avversario
-    mult_ace_1 = (0.75 * (ace_r1 / base_ace_g)) + (0.25 * ((ace_r1 / base_ace_g) * (ace_r2 / base_ace_g)))
-    mult_ace_2 = (0.75 * (ace_r2 / base_ace_g)) + (0.25 * ((ace_r2 / base_ace_g) * (ace_r1 / base_ace_g)))
-    ace1_att = max(0.5, base_ace_g * mult_ace_1 * gm1_att)
-    ace2_att = max(0.5, base_ace_g * mult_ace_2 * gm2_att)
+    # Stima indipendente per ciascun battitore basata sul proprio tasso per game di servizio
+    ace1_att = max(0.5, ace_r1 * gm1_att)
+    ace2_att = max(0.5, ace_r2 * gm2_att)
     ace_tot_att = ace1_att + ace2_att
 
-    mult_df_1 = (0.75 * (df_r1 / base_df_g)) + (0.25 * ((df_r1 / base_df_g) * (df_r2 / base_df_g)))
-    mult_df_2 = (0.75 * (df_r2 / base_df_g)) + (0.25 * ((df_r2 / base_df_g) * (df_r1 / base_df_g)))
-    df1_att = max(0.2, base_df_g * mult_df_1 * gm1_att)
-    df2_att = max(0.2, base_df_g * mult_df_2 * gm2_att)
+    df1_att = max(0.2, df_r1 * gm1_att)
+    df2_att = max(0.2, df_r2 * gm2_att)
     df_tot_att = df1_att + df2_att
 
     brk1_sub_att = max(0.2, np.sqrt(sub1_r * fat2_r) * gm1_att)
