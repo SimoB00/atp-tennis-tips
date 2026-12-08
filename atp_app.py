@@ -473,8 +473,22 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
         candidati_singola.append(("Game Totali", f"Over {soglia_ov_g:.1f} Game (attesi {game_attesi_match:.1f})", float(p_ov_gm)))
         candidati_singola.append(("Game Totali", f"Under {soglia_un_g:.1f} Game (attesi {game_attesi_match:.1f})", float(p_un_gm)))
 
-    candidati_ordinati = sorted(candidati_singola, key=lambda x: x[2], reverse=True)
-    miglior_singola = candidati_ordinati[0] if candidati_ordinati else None
+    # Bilanciamo la selezione della Singola Top evitando che "Almeno 1 Set (+1.5 Set)" o "1° Set" monopolizzino
+    # ogni match e privilegiando mercati con stima solida e quota equa sensata (tra ~1.22 e ~2.20 quando possibile)
+    candidati_pesati = []
+    for merc, lbl, pr in candidati_singola:
+        peso_merc = 1.0
+        if merc == "Handicap Set":
+            # Leggera penalizzazione di graduatoria così non ruba sempre il posto a Vittoria / Game / Statistiche con valore simile
+            peso_merc = 0.90
+        elif merc == "1° Set":
+            peso_merc = 0.95
+        elif pr < 52.0:
+            peso_merc = 0.85
+        candidati_pesati.append((merc, lbl, pr, pr * peso_merc))
+
+    candidati_pesati.sort(key=lambda x: x[3], reverse=True)
+    miglior_singola = (candidati_pesati[0][0], candidati_pesati[0][1], candidati_pesati[0][2]) if candidati_pesati else None
 
     return {
         **st_serv,
