@@ -1790,19 +1790,28 @@ with tab_confronto:
         st.plotly_chart(fig_comp, use_container_width=True)
 
     st.subheader(f"📊 Over / Under Game Totali Match ({cat_torneo_sel} · {superficie})")
+    gm_att_disp = float(res.get('game_attesi', 22.5))
+    sog_ov_disp = float(res.get('soglia_ov_gm_tot', 21.5))
+    sog_un_disp = float(res.get('soglia_un_gm_tot', 22.5))
+    p_ov_disp = float(res.get('p_ov_gm_tot', 50.0))
+    p_un_disp = float(res.get('p_un_gm_tot', 50.0))
+    fmt_tag_disp = (
+        "BO5 ai 4 game (Next Gen)" if is_ng_sel
+        else ("BO5 tradizionale" if al_meglio == 5 else "BO3 tradizionale")
+    )
     df_gm_tot_box = pd.DataFrame({
         "Mercato Totali": [
             f"Game Totali Attesi ({cat_torneo_sel})",
-            f"Over {soglia_ov_gm_tot:.1f} Game Totali",
-            f"Under {soglia_un_gm_tot:.1f} Game Totali"
+            f"Over {sog_ov_disp:.1f} Game Totali",
+            f"Under {sog_un_disp:.1f} Game Totali"
         ],
         "Valore / Probabilità": [
-            f"{game_attesi_match:.1f} game",
-            f"{p_ov_gm_tot:.1f}% (@{100.0/max(1.0, p_ov_gm_tot):.2f})",
-            f"{p_un_gm_tot:.1f}% (@{100.0/max(1.0, p_un_gm_tot):.2f})"
+            f"{gm_att_disp:.1f} game",
+            f"{p_ov_disp:.1f}% (@{100.0/max(1.0, p_ov_disp):.2f})",
+            f"{p_un_disp:.1f}% (@{100.0/max(1.0, p_un_disp):.2f})"
         ],
         "Contesto Torneo": [
-            f"{superficie} · {'BO5 ai 4 game (Next Gen)' if is_ng else ('BO5 tradizionale' if al_meglio_di == 5 else 'BO3 tradizionale')}",
+            f"{superficie} · {fmt_tag_disp}",
             "Linea calibrata su format e superficie",
             "Linea calibrata su format e superficie"
         ]
