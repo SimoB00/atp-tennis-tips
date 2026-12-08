@@ -512,13 +512,24 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
         media_set_3 = max(5.5 if is_ng else 8.5, media_game_set_tot * 0.96)
         game_attesi_match = (media_game_set_tot * 2.0) + (p3_frac * media_set_3) + aggiust_equilibrio
 
-    if al_meglio_di == 3:
-        if game_attesi_match >= 23.8:
-            soglia_gm = np.floor(game_attesi_match - 0.8) + 0.5
-            tips.append(f"Over {soglia_gm:.1f} Game (~{game_attesi_match:.1f} attesi su {superficie})")
-        elif game_attesi_match <= 21.2:
-            soglia_gm = np.floor(game_attesi_match + 0.8) + 0.5
-            tips.append(f"Under {soglia_gm:.1f} Game (~{game_attesi_match:.1f} attesi su {superficie})")
+    if is_ng:
+        soglia_ov_gm_tot = max(19.5, min(28.5, np.floor(game_attesi_match - 0.6) + 0.5))
+        soglia_un_gm_tot = max(20.5, min(29.5, np.floor(game_attesi_match + 0.6) + 0.5))
+    elif al_meglio_di == 5:
+        soglia_ov_gm_tot = max(29.5, min(44.5, np.floor(game_attesi_match - 1.2) + 0.5))
+        soglia_un_gm_tot = max(30.5, min(45.5, np.floor(game_attesi_match + 1.2) + 0.5))
+    else:
+        soglia_ov_gm_tot = max(18.5, min(26.5, np.floor(game_attesi_match - 0.7) + 0.5))
+        soglia_un_gm_tot = max(19.5, min(27.5, np.floor(game_attesi_match + 0.7) + 0.5))
+
+    p_ov_gm_tot = _prob_over_discreto(game_attesi_match, soglia_ov_gm_tot, dispersione=1.6)
+    p_un_gm_tot = _prob_under_discreto(game_attesi_match, soglia_un_gm_tot, dispersione=1.6)
+
+    soglia_tot_tip = max(60.0, float(soglia_tip_eff) - 4.0)
+    if p_ov_gm_tot >= soglia_tot_tip:
+        tips.append(f"Over {soglia_ov_gm_tot:.1f} Game Totali{torneo_tag} ({p_ov_gm_tot:.0f}%, attesi {game_attesi_match:.1f} su {superficie})")
+    elif p_un_gm_tot >= soglia_tot_tip:
+        tips.append(f"Under {soglia_un_gm_tot:.1f} Game Totali{torneo_tag} ({p_un_gm_tot:.0f}%, attesi {game_attesi_match:.1f} su {superficie})")
 
     sup_tb_bonus = {'Grass': 0.065, 'Hard': 0.02, 'Clay': -0.045}.get(superficie, 0.0)
     base_ref_set = 6.5 if is_ng else 9.6
@@ -626,13 +637,8 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
         ("Break Giocatore", f"{g1} Over {st_serv['soglia_brk_g1']:.1f} Break (attesi {st_serv['brk2_sub_att']:.1f})", float(st_serv['p_over_brk_g1'])),
         ("Break Giocatore", f"{g2} Over {st_serv['soglia_brk_g2']:.1f} Break (attesi {st_serv['brk1_sub_att']:.1f})", float(st_serv['p_over_brk_g2'])),
     ]
-    if al_meglio_di == 3:
-        soglia_ov_g = np.floor(game_attesi_match - 0.8) + 0.5
-        soglia_un_g = np.floor(game_attesi_match + 0.8) + 0.5
-        p_ov_gm = _prob_over_discreto(game_attesi_match, soglia_ov_g, dispersione=1.6)
-        p_un_gm = _prob_under_discreto(game_attesi_match, soglia_un_g, dispersione=1.6)
-        candidati_singola.append(("Game Totali", f"Over {soglia_ov_g:.1f} Game (attesi {game_attesi_match:.1f})", float(p_ov_gm)))
-        candidati_singola.append(("Game Totali", f"Under {soglia_un_g:.1f} Game (attesi {game_attesi_match:.1f})", float(p_un_gm)))
+    candidati_singola.append(("Game Totali", f"Over {soglia_ov_gm_tot:.1f} Game Totali{torneo_tag} (attesi {game_attesi_match:.1f})", float(p_ov_gm_tot)))
+    candidati_singola.append(("Game Totali", f"Under {soglia_un_gm_tot:.1f} Game Totali{torneo_tag} (attesi {game_attesi_match:.1f})", float(p_un_gm_tot)))
     candidati_singola.append(("Game Giocatore", f"{g1} Over {gm_g1['soglia_ov_vinti']:.1f} Game{torneo_tag} (attesi {gm_g1['game_vinti_att']:.1f})", gm_g1['p_over_vinti']))
     candidati_singola.append(("Game Giocatore", f"{g1} Under {gm_g1['soglia_un_vinti']:.1f} Game{torneo_tag} (attesi {gm_g1['game_vinti_att']:.1f})", gm_g1['p_under_vinti']))
     candidati_singola.append(("Game Giocatore", f"{g2} Over {gm_g2['soglia_ov_vinti']:.1f} Game{torneo_tag} (attesi {gm_g2['game_vinti_att']:.1f})", gm_g2['p_over_vinti']))
@@ -755,6 +761,10 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
         'risultati_fissi': _calcola_risultati_esatti_probabili(g1, g2, p1_pct, p2_pct, prob_3_set, al_meglio_di=al_meglio_di),
         'handicap_games': hcp_info,
         'extra_1s_combo': extra_1s_combo,
+        'soglia_ov_gm_tot': float(soglia_ov_gm_tot),
+        'soglia_un_gm_tot': float(soglia_un_gm_tot),
+        'p_ov_gm_tot': float(p_ov_gm_tot),
+        'p_un_gm_tot': float(p_un_gm_tot),
         'gm_g1': gm_g1,
         'gm_g2': gm_g2,
         'soglia_tip_eff': soglia_tip_eff,
@@ -1777,6 +1787,26 @@ with tab_confronto:
         max_v = max(max(val_1), max(val_2)) * 1.25
         fig_comp.update_layout(barmode='relative', xaxis=dict(range=[-max_v, max_v], showticklabels=False, zeroline=True, zerolinecolor='#555'), height=320, margin=dict(l=10, r=10, t=30, b=10), paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="center", x=0.5))
         st.plotly_chart(fig_comp, use_container_width=True)
+
+    st.subheader(f"📊 Over / Under Game Totali Match ({cat_torneo_sel} · {superficie})")
+    df_gm_tot_box = pd.DataFrame({
+        "Mercato Totali": [
+            f"Game Totali Attesi ({cat_torneo_sel})",
+            f"Over {soglia_ov_gm_tot:.1f} Game Totali",
+            f"Under {soglia_un_gm_tot:.1f} Game Totali"
+        ],
+        "Valore / Probabilità": [
+            f"{game_attesi_match:.1f} game",
+            f"{p_ov_gm_tot:.1f}% (@{100.0/max(1.0, p_ov_gm_tot):.2f})",
+            f"{p_un_gm_tot:.1f}% (@{100.0/max(1.0, p_un_gm_tot):.2f})"
+        ],
+        "Contesto Torneo": [
+            f"{superficie} · {'BO5 ai 4 game (Next Gen)' if is_ng else ('BO5 tradizionale' if al_meglio_di == 5 else 'BO3 tradizionale')}",
+            "Linea calibrata su format e superficie",
+            "Linea calibrata su format e superficie"
+        ]
+    })
+    st.dataframe(df_gm_tot_box, hide_index=True, use_container_width=True)
 
     with col_g2:
         st.subheader("📋 Riepilogo Tecnico")
