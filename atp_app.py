@@ -532,8 +532,8 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
 
     # 4. Statistiche Servizio & Break (soglia più selettiva per ridurre la varianza)
     st_serv = calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match, is_next_gen=is_ng)
-    gm_g1 = _stima_game_giocatore(df_all, g1, superficie, p1_pct, p1_1set, game_attesi_match, al_meglio_di=al_meglio_di, is_next_gen=is_ng)
-    gm_g2 = _stima_game_giocatore(df_all, g2, superficie, p2_pct, p2_1set, game_attesi_match, al_meglio_di=al_meglio_di, is_next_gen=is_ng)
+    gm_g1 = _stima_game_giocatore(df_all, g1, superficie, p1_pct, p1_1set, game_attesi_match, al_meglio_di=al_meglio_di, is_next_gen=is_ng, torneo_nome=torneo_nome)
+    gm_g2 = _stima_game_giocatore(df_all, g2, superficie, p2_pct, p2_1set, game_attesi_match, al_meglio_di=al_meglio_di, is_next_gen=is_ng, torneo_nome=torneo_nome)
     hcp_info = _calcola_handicap_games(g1, g2, gm_g1, gm_g2, p1_pct, p2_pct, game_attesi_match, al_meglio_di=al_meglio_di, is_next_gen=is_ng)
     extra_1s_combo = _stima_1set_games_e_combo(
         df_all, g1, g2, superficie, p1_pct, p2_pct, p1_1set_win, p2_1set_win,
@@ -573,15 +573,16 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
 
     # 4b. Over/Under Game Singolo Giocatore (Game vinti e Game al servizio)
     soglia_gm_gioc = max(60.0, soglia_stat_tip + 2.0)
+    torneo_tag = f" [{torneo_nome}]" if torneo_nome else ""
     if gm_g1['p_over_vinti'] >= soglia_gm_gioc:
-        tips.append(f"{g1} Over {gm_g1['soglia_vinti']:.1f} Game Vinti ({gm_g1['p_over_vinti']:.0f}%, attesi {gm_g1['game_vinti_att']:.1f})")
+        tips.append(f"{g1} Over {gm_g1['soglia_ov_vinti']:.1f} Game{torneo_tag} ({gm_g1['p_over_vinti']:.0f}%, attesi {gm_g1['game_vinti_att']:.1f})")
     elif gm_g1['p_under_vinti'] >= soglia_gm_gioc:
-        tips.append(f"{g1} Under {gm_g1['soglia_vinti']:.1f} Game Vinti ({gm_g1['p_under_vinti']:.0f}%, attesi {gm_g1['game_vinti_att']:.1f})")
+        tips.append(f"{g1} Under {gm_g1['soglia_un_vinti']:.1f} Game{torneo_tag} ({gm_g1['p_under_vinti']:.0f}%, attesi {gm_g1['game_vinti_att']:.1f})")
 
     if gm_g2['p_over_vinti'] >= soglia_gm_gioc:
-        tips.append(f"{g2} Over {gm_g2['soglia_vinti']:.1f} Game Vinti ({gm_g2['p_over_vinti']:.0f}%, attesi {gm_g2['game_vinti_att']:.1f})")
+        tips.append(f"{g2} Over {gm_g2['soglia_ov_vinti']:.1f} Game{torneo_tag} ({gm_g2['p_over_vinti']:.0f}%, attesi {gm_g2['game_vinti_att']:.1f})")
     elif gm_g2['p_under_vinti'] >= soglia_gm_gioc:
-        tips.append(f"{g2} Under {gm_g2['soglia_vinti']:.1f} Game Vinti ({gm_g2['p_under_vinti']:.0f}%, attesi {gm_g2['game_vinti_att']:.1f})")
+        tips.append(f"{g2} Under {gm_g2['soglia_un_vinti']:.1f} Game{torneo_tag} ({gm_g2['p_under_vinti']:.0f}%, attesi {gm_g2['game_vinti_att']:.1f})")
 
     if gm_g1['p_over_srv'] >= (soglia_gm_gioc + 2.0):
         tips.append(f"{g1} Over {gm_g1['soglia_srv']:.1f} Game Servizio ({gm_g1['p_over_srv']:.0f}%, attesi {gm_g1['game_srv_att']:.1f})")
@@ -632,10 +633,10 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
         p_un_gm = _prob_under_discreto(game_attesi_match, soglia_un_g, dispersione=1.6)
         candidati_singola.append(("Game Totali", f"Over {soglia_ov_g:.1f} Game (attesi {game_attesi_match:.1f})", float(p_ov_gm)))
         candidati_singola.append(("Game Totali", f"Under {soglia_un_g:.1f} Game (attesi {game_attesi_match:.1f})", float(p_un_gm)))
-    candidati_singola.append(("Game Giocatore", f"{g1} Over {gm_g1['soglia_vinti']:.1f} Game Vinti (attesi {gm_g1['game_vinti_att']:.1f})", gm_g1['p_over_vinti']))
-    candidati_singola.append(("Game Giocatore", f"{g1} Under {gm_g1['soglia_vinti']:.1f} Game Vinti (attesi {gm_g1['game_vinti_att']:.1f})", gm_g1['p_under_vinti']))
-    candidati_singola.append(("Game Giocatore", f"{g2} Over {gm_g2['soglia_vinti']:.1f} Game Vinti (attesi {gm_g2['game_vinti_att']:.1f})", gm_g2['p_over_vinti']))
-    candidati_singola.append(("Game Giocatore", f"{g2} Under {gm_g2['soglia_vinti']:.1f} Game Vinti (attesi {gm_g2['game_vinti_att']:.1f})", gm_g2['p_under_vinti']))
+    candidati_singola.append(("Game Giocatore", f"{g1} Over {gm_g1['soglia_ov_vinti']:.1f} Game{torneo_tag} (attesi {gm_g1['game_vinti_att']:.1f})", gm_g1['p_over_vinti']))
+    candidati_singola.append(("Game Giocatore", f"{g1} Under {gm_g1['soglia_un_vinti']:.1f} Game{torneo_tag} (attesi {gm_g1['game_vinti_att']:.1f})", gm_g1['p_under_vinti']))
+    candidati_singola.append(("Game Giocatore", f"{g2} Over {gm_g2['soglia_ov_vinti']:.1f} Game{torneo_tag} (attesi {gm_g2['game_vinti_att']:.1f})", gm_g2['p_over_vinti']))
+    candidati_singola.append(("Game Giocatore", f"{g2} Under {gm_g2['soglia_un_vinti']:.1f} Game{torneo_tag} (attesi {gm_g2['game_vinti_att']:.1f})", gm_g2['p_under_vinti']))
 
     fattore_campione = 1.0
     if min_match_sfida < 6:
@@ -1167,7 +1168,7 @@ def _calcola_risultati_esatti_probabili(g1, g2, p1_pct, p2_pct, prob_3_set_pct, 
         })
     return righe
 
-def _stima_game_giocatore(df_all, giocatore, superficie, p_win_pct, p_1plus_set_pct, game_attesi_match, al_meglio_di=3, peso_sup=0.7, is_next_gen=False):
+def _stima_game_giocatore(df_all, giocatore, superficie, p_win_pct, p_1plus_set_pct, game_attesi_match, al_meglio_di=3, peso_sup=0.7, is_next_gen=False, torneo_nome=''):
     """Stima i game totali vinti e i game al servizio attesi per il singolo giocatore nel match."""
     sub_w = df_all[(df_all['Vincitore'] == giocatore) & (df_all['Stato_Match'] == 'Completed')].tail(35).copy()
     sub_l = df_all[(df_all['Sconfitto'] == giocatore) & (df_all['Stato_Match'] == 'Completed')].tail(35).copy()
@@ -1251,9 +1252,29 @@ def _stima_game_giocatore(df_all, giocatore, superficie, p_win_pct, p_1plus_set_
     p_ov_srv = _prob_over_discreto(game_srv_att, soglia_ov_srv, dispersione=1.35)
     p_un_srv = 100.0 - p_ov_srv
 
+    # Linee realistiche in base al torneo (Next Gen BO5 ai 4 game vs Slam/ATP BO5 ai 6 game vs BO3 ai 6 game)
+    t_low = str(torneo_nome or '').lower()
+    if is_next_gen:
+        # Set ai 4 game, al meglio di 5 set: i game vinti tipici di un vincitore sono ~12-16 (linea centrale ~12.5 / 13.5)
+        soglia_ov_vinti = max(11.5, min(16.5, np.floor(game_vinti_att - 0.35) + 0.5))
+        soglia_un_vinti = max(12.5, min(17.5, np.floor(game_vinti_att + 0.35) + 0.5))
+    elif al_meglio_di == 5:
+        # Slam / Davis / BO5 tradizionale: game vinti spesso tra 16.5 e 23.5
+        soglia_ov_vinti = max(14.5, min(23.5, np.floor(game_vinti_att - 0.45) + 0.5))
+        soglia_un_vinti = max(15.5, min(24.5, np.floor(game_vinti_att + 0.45) + 0.5))
+    else:
+        # Circuito standard BO3 (Masters 1000 / 500 / 250 / Finals)
+        soglia_ov_vinti = max(10.5, min(15.5, np.floor(game_vinti_att - 0.35) + 0.5))
+        soglia_un_vinti = max(11.5, min(16.5, np.floor(game_vinti_att + 0.35) + 0.5))
+
+    p_ov_vinti = _prob_over_discreto(game_vinti_att, soglia_ov_vinti, dispersione=1.45)
+    p_un_vinti = _prob_under_discreto(game_vinti_att, soglia_un_vinti, dispersione=1.45)
+
     return {
         'game_vinti_att': float(game_vinti_att),
         'soglia_vinti': float(soglia_ov_vinti),
+        'soglia_ov_vinti': float(soglia_ov_vinti),
+        'soglia_un_vinti': float(soglia_un_vinti),
         'p_over_vinti': float(p_ov_vinti),
         'p_under_vinti': float(p_un_vinti),
         'game_srv_att': float(game_srv_att),
@@ -1808,12 +1829,12 @@ with tab_confronto:
         })
         st.dataframe(df_ext, hide_index=True, use_container_width=True)
 
-    st.subheader("🎯 Over / Under Game Singoli Giocatori")
+    st.subheader(f"🎯 Over / Under Game Singoli Giocatori ({cat_torneo_sel})")
     df_gm_sing = pd.DataFrame({
         "Mercato Giocatore": [
-            f"Game Vinti Attesi (Linea {res['gm_g1']['soglia_vinti']:.1f} / {res['gm_g2']['soglia_vinti']:.1f})",
-            "Prob. Over Game Vinti",
-            "Prob. Under Game Vinti",
+            f"Game Vinti Attesi ({cat_torneo_sel})",
+            f"Prob. Over Game Vinti (Linee {res['gm_g1']['soglia_ov_vinti']:.1f} / {res['gm_g2']['soglia_ov_vinti']:.1f})",
+            f"Prob. Under Game Vinti (Linee {res['gm_g1']['soglia_un_vinti']:.1f} / {res['gm_g2']['soglia_un_vinti']:.1f})",
             f"Game al Servizio Attesi (Linea {res['gm_g1']['soglia_srv']:.1f} / {res['gm_g2']['soglia_srv']:.1f})",
             "Prob. Over Game Servizio",
             "Prob. Under Game Servizio"
