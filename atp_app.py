@@ -90,6 +90,7 @@ def calcola_rating_elo(df_json_str, k_base=24.0, includi_ritiri=False):
     elo_sup = {'Hard': {}, 'Clay': {}, 'Grass': {}, 'Carpet': {}}
     last_date = {}
     stats_giocatore = {}
+    conteggio_match = {}
 
     storico_pred = []
 
@@ -202,6 +203,9 @@ def calcola_rating_elo(df_json_str, k_base=24.0, includi_ritiri=False):
         if 'Punti_Vincitore' in df_s.columns and pd.notna(df_s['Punti_Vincitore'].values[i]):
             stats_giocatore[w]['punti'] = int(df_s['Punti_Vincitore'].values[i])
 
+        conteggio_match[w] = conteggio_match.get(w, 0) + 1
+        conteggio_match[l] = conteggio_match.get(l, 0) + 1
+
         if l not in stats_giocatore:
             stats_giocatore[l] = {'rank': np.nan, 'punti': np.nan, 'ultima_data': pd.NaT}
         if pd.notna(rank_s[i]):
@@ -210,13 +214,51 @@ def calcola_rating_elo(df_json_str, k_base=24.0, includi_ritiri=False):
         if 'Punti_Sconfitto' in df_s.columns and pd.notna(df_s['Punti_Sconfitto'].values[i]):
             stats_giocatore[l]['punti'] = int(df_s['Punti_Sconfitto'].values[i])
 
+    for p_name, cnt_m in conteggio_match.items():
+        if p_name not in stats_giocatore:
+            stats_giocatore[p_name] = {'rank': np.nan, 'punti': np.nan, 'ultima_data': pd.NaT}
+        stats_giocatore[p_name]['n_match'] = int(cnt_m)
+
     return elo_gen, elo_sup, stats_giocatore, pd.DataFrame(storico_pred)
 
-def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_meglio_di=3, quota_g1=0.0, quota_g2=0.0, soglia_tip=65.0, torneo_nome='', peso_torneo=1.0):
-    r1_g = elo_gen.get(g1, 1500.0)
-    r2_g = elo_gen.get(g2, 1500.0)
-    r1_s = elo_sup.get(superficie, {}).get(g1, 1500.0)
-    r2_s = elo_sup.get(superficie, {}).get(g2, 1500.0)
+def _stima_aggiustamento_rank_campione(df_all, giocatore, n_match_db):
+    """Se un giocatore ha pochi match nel DB (< 15) ma ha un ranking registrato, applica una correzione moderata verso il suo livello reale."""
+    if n_match_db >= 15:
+        return 0.0
+    sub_w = df_all[(df_all['Vincitore'] == giocatore) & df_all['Rank_Vincitore'].notna()]
+    sub_l = df_all[(df_all['Sconfitto'] == giocatore) & df_all['Rank_Sconfitto'].notna()]
+    ultimo_rk = np.nan
+    if not sub_w.empty and not sub_l.empty:
+        idx_w = sub_w.index[-1]
+        idx_l = sub_l.index[-1]
+        ultimo_rk = float(sub_w.loc[idx_w, 'Rank_Vincitore']) if idx_w > idx_l else float(sub_l.loc[idx_l, 'Rank_Sconfitto'])
+    elif not sub_w.empty:
+        ultimo_rk = float(sub_w['Rank_Vincitore'].iloc[-1])
+    elif not sub_l.empty:
+        ultimo_rk = float(sub_l['Rank_Sconfitto'].iloc[-1])
+
+    if np.isnan(ultimo_rk) or ultimo_rk <= 0:
+        return 0.0
+
+    # Più alto è il numero di ranking (es. #450 vs #135), più basso deve essere il rating rispetto a un giocatore da 1500 Elo
+    # Scala moderata: rank ~100 -> ~0 pt, rank ~150 -> ~-35 pt, rank ~450 -> ~-125 pt, pesata per mancanza di storico
+    peso_mancanza = max(0.25, min(1.0, (15.0 - n_match_db) / 12.0))
+    scostamento_rk = -95.0 * np.log10(max(25.0, ultimo_rk) / 110.0)
+    scostamento_rk = max(-160.0, min(90.0, scostamento_rk))
+    return float(scostamento_rk * peso_mancanza)
+
+
+def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_meglio_di=3, quota_g1=0.0, quota_g2=0.0, soglia_tip=65.0, torneo_nome='', peso_torneo=1.0, stats_giocatore=None):
+    n_m1 = int((stats_giocatore or {}).get(g1, {}).get('n_match', 0))
+    n_m2 = int((stats_giocatore or {}).get(g2, {}).get('n_match', 0))
+
+    adj1 = _stima_aggiustamento_rank_campione(df_all, g1, n_m1)
+    adj2 = _stima_aggiustamento_rank_campione(df_all, g2, n_m2)
+
+    r1_g = elo_gen.get(g1, 1500.0) + adj1
+    r2_g = elo_gen.get(g2, 1500.0) + adj2
+    r1_s = elo_sup.get(superficie, {}).get(g1, 1500.0) + adj1
+    r2_s = elo_sup.get(superficie, {}).get(g2, 1500.0) + adj2
 
     r1_blend = 0.5 * r1_g + 0.5 * r1_s
     r2_blend = 0.5 * r2_g + 0.5 * r2_s
@@ -455,6 +497,9 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
         'prob_over_set': prob_3_set,
         'game_attesi': game_attesi_match,
         'prob_tb': prob_tb_match,
+        'n_match_1': n_m1,
+        'n_match_2': n_m2,
+        'basso_campione': (n_m1 < 10 or n_m2 < 10),
         'tips': tips
     }
 
@@ -911,7 +956,8 @@ with tab_prossime:
                 df_all, elo_gen, elo_sup, m['G1'], m['G2'],
                 superficie=sup_item, al_meglio_di=bo_item,
                 soglia_tip=float(soglia_tip_ver),
-                torneo_nome=m.get('Torneo', ''), peso_torneo=peso_item
+                torneo_nome=m.get('Torneo', ''), peso_torneo=peso_item,
+                stats_giocatore=stats_giocatore
             )
             righe_p.append({
                 "Stato": m['Stato'],
@@ -1035,10 +1081,16 @@ with tab_confronto:
         df_all, elo_gen, elo_sup, g1, g2,
         superficie=superficie, al_meglio_di=al_meglio,
         quota_g1=q1_in, quota_g2=q2_in, soglia_tip=float(soglia_tip_ver),
-        torneo_nome=cat_torneo_sel, peso_torneo=peso_cat_sel
+        torneo_nome=cat_torneo_sel, peso_torneo=peso_cat_sel,
+        stats_giocatore=stats_giocatore
     )
 
     st.divider()
+    if res.get('basso_campione'):
+        st.warning(
+            f"⚠️ Campione storico limitato nel database: **{g1}** ha **{res['n_match_1']}** match registrati e **{g2}** ha **{res['n_match_2']}** match registrati. "
+            "In sfide con pochi match nello storico (es. tornei giovanili/Next Gen o giocatori emergenti), prendi le percentuali con cautela e confrontale sempre con le quote reali."
+        )
     st.subheader(f"📊 Probabilità Vittoria ({cat_torneo_sel} · {superficie} — {formato}): {g1} vs {g2}")
 
     m1, m2, m3, m4, m5 = st.columns(5)
