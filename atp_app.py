@@ -1898,6 +1898,21 @@ with tab_confronto:
     })
     st.dataframe(df_gm_sing, hide_index=True, use_container_width=True)
 
+    # Riepilogo Over / Under Totale Partita calcolato dai game attesi del match e dei due giocatori
+    gm_att_tot = float(res.get('game_attesi', 0.0))
+    if gm_att_tot <= 0.0:
+        gm_att_tot = float(res['gm_g1']['game_vinti_att']) + float(res['gm_g2']['game_vinti_att'])
+    soglia_tot_partita = max(14.5 if is_ng_sel else 18.5, np.floor(gm_att_tot) + 0.5)
+    p_ov_tot_partita = _prob_over_discreto(gm_att_tot, soglia_tot_partita, dispersione=1.6)
+    p_un_tot_partita = 100.0 - p_ov_tot_partita
+
+    st.caption(
+        f"📌 **Totale Partita ({cat_torneo_sel} · {superficie}):** Game Totali Attesi **{gm_att_tot:.1f}** "
+        f"(somma game singoli: {res['gm_g1']['game_vinti_att']:.1f} + {res['gm_g2']['game_vinti_att']:.1f}) · "
+        f"Linea **{soglia_tot_partita:.1f}**: **Over {p_ov_tot_partita:.1f}%** (@{100.0/max(1.0, p_ov_tot_partita):.2f}) / "
+        f"**Under {p_un_tot_partita:.1f}%** (@{100.0/max(1.0, p_un_tot_partita):.2f})"
+    )
+
     st.divider()
     sub_t1, sub_t2, sub_t3 = st.tabs(["⚔️ Scontri Diretti (H2H)", f"🎾 Ultime 10 ({g1})", f"🎾 Ultime 10 ({g2})"])
     cols_v = ['Stagione', 'Data', 'Torneo', 'Superficie', 'Turno', 'Vincitore', 'Sconfitto', 'Set1_V', 'Set1_S', 'Set2_V', 'Set2_S', 'Set3_V', 'Set3_S', 'Set4_V', 'Set4_S', 'Set5_V', 'Set5_S', 'Media_V', 'Media_S']
