@@ -667,6 +667,28 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     candidati_singola.append(("Palle Break", f"Under {st_serv['soglia_bp_tot']:.1f} Palle Break (attese {st_serv['bp_tot_att']:.1f})", float(st_serv['p_under_bp_tot'])))
     candidati_singola.extend(extra_1s_combo['candidati'])
 
+    # Aggiunge ai Tip Suggeriti anche Combo Esito + Game e Handicap Game quando superano una soglia selettiva
+    soglia_extra_tip = max(63.0, float(soglia_tip_eff) - 2.0)
+    combo_best = max(
+        [
+            (f"{g1} + Under {extra_1s_combo['soglia_combo_game']:.1f} Game", extra_1s_combo['p_g1_un_combo']),
+            (f"{g1} + Over {extra_1s_combo['soglia_combo_game']:.1f} Game", extra_1s_combo['p_g1_ov_combo']),
+            (f"{g2} + Under {extra_1s_combo['soglia_combo_game']:.1f} Game", extra_1s_combo['p_g2_un_combo']),
+            (f"{g2} + Over {extra_1s_combo['soglia_combo_game']:.1f} Game", extra_1s_combo['p_g2_ov_combo']),
+        ],
+        key=lambda x: x[1]
+    )
+    if combo_best[1] >= soglia_extra_tip:
+        tips.append(f"Combo {combo_best[0]} ({combo_best[1]:.0f}%, @{100.0/max(1.0, combo_best[1]):.2f})")
+
+    hcp_best = max(
+        [item for item in hcp_info.get('candidati', []) if item[0] == "Handicap Game"],
+        key=lambda x: x[2],
+        default=None
+    )
+    if hcp_best and hcp_best[2] >= (soglia_extra_tip + 2.0):
+        tips.append(f"{hcp_best[1]} ({hcp_best[2]:.0f}%, @{100.0/max(1.0, hcp_best[2]):.2f})")
+
     candidati_pesati = []
     for merc, lbl, pr in candidati_singola:
         pr_cauta = float(pr) * fattore_campione
