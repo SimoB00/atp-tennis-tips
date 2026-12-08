@@ -6,6 +6,7 @@ import numpy as np
 import plotly.graph_objects as go
 import urllib.request
 import json
+import re
 from datetime import datetime, timedelta, timezone
 
 # Configurazione pagina
@@ -61,13 +62,100 @@ st.markdown("""
 
 DATA_FILE = "atp_storico.csv"
 
+ALIAS_GIOCATORI = {
+    "Al Mutawa J.": "Al-Mutawa J.",
+    "Antonio Vergara Del Puerto M.": "Antonio Vergara del Puerto M.",
+    "Aragone J.": "Aragone J.C.",
+    "Aragone JC": "Aragone J.C.",
+    "Bailly G.": "Bailly G.A.",
+    "Barrios Vera M.T.": "Barrios Vera T.",
+    "Carreno-Busta P.": "Carreno Busta P.",
+    "De Bakker T.": "de Bakker T.",
+    "De Jong J.": "de Jong J.",
+    "De Minaur A.": "de Minaur A.",
+    "Dutra Da Silva D.": "Dutra da Silva D.",
+    "Elahi Galan D.": "Galan D.E.",
+    "Galan D.": "Galan D.E.",
+    "Gomez F.": "Gomez F.A.",
+    '"Guto" Miguel L.': "Guto Miguel L.",
+    "Herbert P.": "Herbert P.H.",
+    "Herbert P.H": "Herbert P.H.",
+    "Hernandez-Fernandez J": "Hernandez-Fernandez J.",
+    "Huesler M.": "Huesler M.A.",
+    "Josef Schwaerzler J.": "Schwaerzler J.",
+    "Schwaerzler J.J.": "Schwaerzler J.",
+    "Kwiatkowski T.": "Kwiatkowski T.S.",
+    "Kwon S.": "Kwon S.W.",
+    "Lee D.": "Lee D.H.",
+    "Li Zh.": "Li Z.",
+    "Lopez-Perez E.": "Lopez Perez E.",
+    "Lu Y.": "Lu Y.H.",
+    "Mathieu P.": "Mathieu P.H.",
+    "Mccabe J.": "McCabe J.",
+    "Mcdonald M.": "McDonald M.",
+    "Mcgee J.": "McGee J.",
+    "Moroni G.": "Moroni G.M.",
+    "Munoz De La Nava D.": "Munoz de la Nava D.",
+    "Munoz-De La Nava D.": "Munoz de la Nava D.",
+    "Nam J.": "Nam J.S.",
+    "O Connell C.": "O'Connell C.",
+    "Pucinelli De Almeida M.": "Pucinelli de Almeida M.",
+    "Silva F.": "Silva F.F.",
+    "Smith J.": "Smith J.P.",
+    "Stebe C.": "Stebe C.M.",
+    "Struff J.": "Struff J.L.",
+    "Trotter J.": "Trotter J.K.",
+    "Tseng C. H.": "Tseng C.H.",
+    "Tseng C.": "Tseng C.H.",
+    "Tsonga J.": "Tsonga J.W.",
+    "Van De Zandschulp B.": "van de Zandschulp B.",
+    "Van Rijthoven T.": "van Rijthoven T.",
+    "Wolf J.": "Wolf J.J.",
+    "Wu T.": "Wu T.L.",
+    "Zayid M.": "Zayid M.S.",
+    "Zhang Ze": "Zhang Ze.",
+}
+
+def normalizza_nome_giocatore(nome, nomi_db=None):
+    """Normalizza varianti di nome/iniziali tra database CSV e feed live (es. 'Josef Schwaerzler J.' -> 'Schwaerzler J.')."""
+    if nome is None or (isinstance(nome, float) and np.isnan(nome)):
+        return ""
+    s = re.sub(r'\s+', ' ', str(nome).strip())
+    if not s or s.lower() == 'nan':
+        return ""
+
+    if s in ALIAS_GIOCATORI:
+        s = ALIAS_GIOCATORI[s]
+
+    if nomi_db:
+        if s in nomi_db:
+            return s
+        # Rimuove eventuali nomi propri extra davanti a "Cognome Iniziale." (es. "Josef Schwaerzler J." -> "Schwaerzler J.")
+        m_multi = re.match(r'^([A-Z][a-z]+)\s+([A-Z][A-Za-z\'\-]+(?:\s+[A-Za-z\'\-]+)*)\s+([A-Z](?:\.[A-Z])*\.?)$', s)
+        if m_multi:
+            cand = f"{m_multi.group(2).strip()} {m_multi.group(3).strip()}"
+            if cand in ALIAS_GIOCATORI:
+                cand = ALIAS_GIOCATORI[cand]
+            if cand in nomi_db:
+                return cand
+        # Prova prima iniziale del cognome/nome invertito (es. "J. Schwaerzler" -> "Schwaerzler J.")
+        m_inv = re.match(r'^([A-Z]\.(?:[A-Z]\.)?)\s+(.+)$', s)
+        if m_inv:
+            cand_inv = f"{m_inv.group(2).strip()} {m_inv.group(1).strip()}"
+            if cand_inv in ALIAS_GIOCATORI:
+                cand_inv = ALIAS_GIOCATORI[cand_inv]
+            if cand_inv in nomi_db:
+                return cand_inv
+
+    return s
+
 @st.cache_data(ttl=3600)
 def carica_dati():
     df = pd.read_csv(DATA_FILE, encoding="utf-8-sig")
     df['Data_dt'] = pd.to_datetime(df['Data'], dayfirst=True, errors='coerce')
     df = df.dropna(subset=['Data_dt', 'Vincitore', 'Sconfitto']).sort_values(['Data_dt', 'ID_Torneo']).reset_index(drop=True)
-    df['Vincitore'] = df['Vincitore'].astype(str).str.strip()
-    df['Sconfitto'] = df['Sconfitto'].astype(str).str.strip()
+    df['Vincitore'] = df['Vincitore'].map(normalizza_nome_giocatore)
+    df['Sconfitto'] = df['Sconfitto'].map(normalizza_nome_giocatore)
     df['Superficie'] = df['Superficie'].fillna('Hard').astype(str).str.strip()
     df['Stato_Match'] = df['Stato_Match'].fillna('Completed').astype(str).str.strip()
     for col in [
@@ -121,7 +209,6 @@ def calcola_rating_elo(df_json_str, k_base=24.0, includi_ritiri=False):
         sup = surfaces[i] if surfaces[i] in elo_sup else 'Hard'
         dt_curr = dates[i]
 
-        # Ritorno verso 1500 dopo lunga inattività (> 120 giorni)
         for p in (w, l):
             if p in last_date and pd.notna(dt_curr) and pd.notna(last_date[p]):
                 giorni_stop = (dt_curr - last_date[p]) / np.timedelta64(1, 'D')
@@ -135,17 +222,14 @@ def calcola_rating_elo(df_json_str, k_base=24.0, includi_ritiri=False):
         rw_s = elo_sup[sup].get(w, 1500.0)
         rl_s = elo_sup[sup].get(l, 1500.0)
 
-        # Blend 50% Elo generale + 50% Elo superficie
         rw_blend = 0.5 * rw_g + 0.5 * rw_s
         rl_blend = 0.5 * rl_g + 0.5 * rl_s
 
         prob_w = 1.0 / (1.0 + 10.0 ** ((rl_blend - rw_blend) / 400.0))
         if best_of[i] == 5:
-            # Nel 3 su 5 il favorito ha un vantaggio leggermente maggiore
             p = prob_w
             prob_w = (p ** 3) * (1 + 3 * (1 - p) + 6 * ((1 - p) ** 2))
 
-        # Calcolo game totali, tie-break e statistiche reali del match (se presenti nel CSV)
         tot_games_real = 0.0
         has_games_real = False
         tb_count_real = 0
@@ -177,7 +261,6 @@ def calcola_rating_elo(df_json_str, k_base=24.0, includi_ritiri=False):
             if pd.notna(bcv) and pd.notna(bsv) and pd.notna(bcs) and pd.notna(bss):
                 brk_tot_real = max(0.0, float(bcv) - float(bsv)) + max(0.0, float(bcs) - float(bss))
 
-        # Stima pre-match rapida per Game Totali (BO3) e Tie-Break
         bo_int = int(best_of[i]) if pd.notna(best_of[i]) else 3
         diff_elo_i = abs(rw_blend - rl_blend)
         p3_i = max(31.0, min(40.5, 40.0 - (diff_elo_i / 28.0))) / 100.0
@@ -215,7 +298,6 @@ def calcola_rating_elo(df_json_str, k_base=24.0, includi_ritiri=False):
             'Brk_Tot_Real': brk_tot_real
         })
 
-        # Aggiornamento Elo
         k_match = k_base * (1.15 if best_of[i] == 5 else 1.0)
         exp_g = 1.0 / (1.0 + 10.0 ** ((rl_g - rw_g) / 400.0))
         exp_s = 1.0 / (1.0 + 10.0 ** ((rl_s - rw_s) / 400.0))
@@ -255,7 +337,6 @@ def calcola_rating_elo(df_json_str, k_base=24.0, includi_ritiri=False):
     return elo_gen, elo_sup, stats_giocatore, pd.DataFrame(storico_pred)
 
 def _stima_aggiustamento_rank_campione(df_all, giocatore, n_match_db):
-    """Se un giocatore ha pochi match nel DB (< 15) ma ha un ranking registrato, applica una correzione moderata verso il suo livello reale."""
     if n_match_db >= 15:
         return 0.0
     sub_w = df_all[(df_all['Vincitore'] == giocatore) & df_all['Rank_Vincitore'].notna()]
@@ -273,13 +354,10 @@ def _stima_aggiustamento_rank_campione(df_all, giocatore, n_match_db):
     if np.isnan(ultimo_rk) or ultimo_rk <= 0:
         return 0.0
 
-    # Più alto è il numero di ranking (es. #450 vs #135), più basso deve essere il rating rispetto a un giocatore da 1500 Elo
-    # Scala moderata: rank ~100 -> ~0 pt, rank ~150 -> ~-35 pt, rank ~450 -> ~-125 pt, pesata per mancanza di storico
     peso_mancanza = max(0.25, min(1.0, (15.0 - n_match_db) / 12.0))
     scostamento_rk = -95.0 * np.log10(max(25.0, ultimo_rk) / 110.0)
     scostamento_rk = max(-160.0, min(90.0, scostamento_rk))
     return float(scostamento_rk * peso_mancanza)
-
 
 def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_meglio_di=3, quota_g1=0.0, quota_g2=0.0, soglia_tip=65.0, torneo_nome='', peso_torneo=1.0, stats_giocatore=None):
     n_m1 = int((stats_giocatore or {}).get(g1, {}).get('n_match', 0))
@@ -296,14 +374,12 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     r1_blend = 0.5 * r1_g + 0.5 * r1_s
     r2_blend = 0.5 * r2_g + 0.5 * r2_s
 
-    # Peso torneo: nei tornei più importanti il divario tecnico Elo si esprime con leggera maggiore continuità
     gap_pesato = (r2_blend - r1_blend) * float(peso_torneo)
     p1 = 1.0 / (1.0 + 10.0 ** (gap_pesato / 400.0))
     if al_meglio_di == 5:
         p1 = (p1 ** 3) * (1 + 3 * (1 - p1) + 6 * ((1 - p1) ** 2))
     p2 = 1.0 - p1
 
-    # Forma ultimi 10 match
     def forma_recente(giocatore, sup=None):
         sub = df_all[(df_all['Vincitore'] == giocatore) | (df_all['Sconfitto'] == giocatore)]
         if sup:
@@ -319,17 +395,14 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     forma1_sup, n1_sup = forma_recente(g1, superficie)
     forma2_sup, n2_sup = forma_recente(g2, superficie)
 
-    # Scontri diretti (H2H)
     h2h = df_all[((df_all['Vincitore'] == g1) & (df_all['Sconfitto'] == g2)) |
                  ((df_all['Vincitore'] == g2) & (df_all['Sconfitto'] == g1))]
     h2h_1 = int((h2h['Vincitore'] == g1).sum())
     h2h_2 = int((h2h['Vincitore'] == g2).sum())
 
-    # Probabilità reale di 3° set nel Best-of-3 calibrata su storico ATP (~32%-40% in base al gap Elo)
     diff_elo = abs(r1_blend - r2_blend)
     prob_3_set = max(31.0, min(40.5, 40.0 - (diff_elo / 28.0)))
 
-    # Calcolo media game a set storica del giocatore sulla superficie (se disponibile)
     def media_game_set(giocatore, sup):
         sub_w = df_all[(df_all['Vincitore'] == giocatore) & (df_all['Superficie'] == sup)].tail(25)
         sub_l = df_all[(df_all['Sconfitto'] == giocatore) & (df_all['Superficie'] == sup)].tail(25)
@@ -347,12 +420,8 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
 
     mg1 = media_game_set(g1, superficie)
     mg2 = media_game_set(g2, superficie)
-    # Media game totali per set completato (es. 6-4 = 10 game)
     media_game_set_tot = ((mg1 + mg2) / 2.0) * 2.0
 
-    # Generazione Tip dinamica e coerente con la soglia impostata
-    # Se uno o entrambi i giocatori hanno pochi match nello storico (< 10), alziamo leggermente la soglia
-    # richiesta per i Tip suggeriti per evitare segnali troppo aggressivi su dati scarsi.
     min_match_sfida = min(n_m1, n_m2)
     soglia_tip_eff = float(soglia_tip)
     if min_match_sfida < 6:
@@ -364,7 +433,6 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     p1_pct = p1 * 100.0
     p2_pct = p2 * 100.0
 
-    # 1. Vittoria secca / Scomposizione 2-0 vs 2-1 / Sfida aperta
     p3_frac = prob_3_set / 100.0
     if p1_pct >= soglia_tip_eff:
         tips.append(f"Vittoria {g1} ({p1_pct:.1f}%)")
@@ -390,7 +458,6 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
         else:
             tips.append(f"Match equilibrato al meglio dei 5 set (Gap Elo {diff_elo:.0f} pt)")
 
-    # 2. Vincitore 1° Set (leggera compressione verso il 50% + peso forma su superficie)
     forma_diff_1s = ((forma1_sup - forma2_sup) * 0.14) if (n1_sup >= 3 and n2_sup >= 3) else 0.0
     p1_1set_win = 50.0 + ((p1_pct - 50.0) * 0.86) + forma_diff_1s
     p1_1set_win = max(18.0, min(84.0, p1_1set_win))
@@ -401,7 +468,6 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     elif p2_1set_win >= soglia_1set_win:
         tips.append(f"1° Set {g2} ({p2_1set_win:.0f}%)")
 
-    # 3. Vince Almeno 1 Set (+1.5 Set)
     def stima_1plus_set(p_match_pct, forma_sup_pct, n_sup):
         p_m = p_match_pct / 100.0
         if al_meglio_di == 3:
@@ -423,7 +489,6 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     if p2_pct < soglia_tip_eff and p2_1set >= soglia_1set:
         tips.append(f"{g2} +1.5 Set / Almeno 1 Set ({p2_1set:.0f}%)")
 
-    # 4. Over / Under Game Totali con peso a media game/set, 3° set e equilibrio del match
     sbilanciamento = abs(p1_pct - p2_pct) / 100.0
     aggiust_equilibrio = (0.35 - sbilanciamento) * 1.4
     media_set_3 = max(8.5, media_game_set_tot * 0.96)
@@ -437,7 +502,6 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
             soglia_gm = np.floor(game_attesi_match + 0.8) + 0.5
             tips.append(f"Under {soglia_gm:.1f} Game (~{game_attesi_match:.1f} attesi su {superficie})")
 
-    # 5. Sì Tie-Break nel Match (frequenza storica ~17.9% per set + superficie + intensità game)
     sup_tb_bonus = {'Grass': 0.065, 'Hard': 0.02, 'Clay': -0.045}.get(superficie, 0.0)
     game_tb_adj = max(-0.045, min(0.085, (media_game_set_tot - 9.6) * 0.04))
     prob_tb_set = max(0.07, min(0.36, 0.179 + sup_tb_bonus + game_tb_adj))
@@ -445,13 +509,11 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     if prob_tb_match >= 38.0:
         tips.append(f"Sì Tie-Break Match ({prob_tb_match:.0f}%)")
 
-    # 6. Segnale di forma recente su superficie
     if (forma1_sup - forma2_sup) >= 25.0 and n1_sup >= 5:
         tips.append(f"Vantaggio forma su {superficie}: {g1} ({forma1_sup:.0f}% vs {forma2_sup:.0f}%)")
     elif (forma2_sup - forma1_sup) >= 25.0 and n2_sup >= 5:
         tips.append(f"Vantaggio forma su {superficie}: {g2} ({forma2_sup:.0f}% vs {forma1_sup:.0f}%)")
 
-    # 6b. Ace, Doppi Falli e Break (modello per game di servizio pesato su superficie e durata attesa)
     st_serv = calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match)
     soglia_stat_tip = max(52.0, float(soglia_tip_eff) - 11.0)
 
@@ -475,7 +537,6 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     if st_serv['p_over_brk_g2'] >= (soglia_stat_tip + 2.0):
         tips.append(f"{g2} Over {st_serv['soglia_brk_g2']:.1f} Break ({st_serv['p_over_brk_g2']:.0f}%, attesi {st_serv['brk1_sub_att']:.1f})")
 
-    # 7. Value Bet su quote bookmaker inserite (con leggero margine di cautela sull'overround)
     if quota_g1 > 1.01:
         prob_imp_1 = (1.0 / quota_g1) * 0.96
         if (p1 - prob_imp_1) >= 0.06:
@@ -490,7 +551,6 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     hold1, brk_ret1, _ = _calcola_hold_e_break_pct(df_all, g1, superficie)
     hold2, brk_ret2, _ = _calcola_hold_e_break_pct(df_all, g2, superficie)
 
-    # Costruzione singola ad alta probabilità su tutti i principali mercati del match
     candidati_singola = [
         ("Vittoria Match", f"Vittoria {g1}", float(p1_pct)),
         ("Vittoria Match", f"Vittoria {g2}", float(p2_pct)),
@@ -515,11 +575,6 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
         candidati_singola.append(("Game Totali", f"Over {soglia_ov_g:.1f} Game (attesi {game_attesi_match:.1f})", float(p_ov_gm)))
         candidati_singola.append(("Game Totali", f"Under {soglia_un_g:.1f} Game (attesi {game_attesi_match:.1f})", float(p_un_gm)))
 
-    # Bilanciamo la selezione della Singola Top evitando che "Almeno 1 Set (+1.5 Set)" o "1° Set" monopolizzino
-    # ogni match e privilegiando mercati con stima solida e quota equa sensata (tra ~1.22 e ~2.20 quando possibile)
-    # Quando il campione storico è ridotto (< 10 match per almeno un giocatore), applichiamo
-    # un fattore di cautela alle probabilità dei candidati per la Singola Top ed evitiamo di
-    # spacciare per "alta probabilità" stime appoggiate su pochi dati o sui valori medi/fallback.
     min_match_sfida = min(n_m1, n_m2)
     fattore_campione = 1.0
     if min_match_sfida < 6:
@@ -584,7 +639,6 @@ def _poisson_cdf_std(k, mu):
         term = term * float(mu) / float(i + 1)
     return float(min(1.0, tot))
 
-
 def _nbinom_cdf_std(k, r, p):
     if k < 0:
         return 0.0
@@ -599,9 +653,7 @@ def _nbinom_cdf_std(k, r, p):
         tot += term
     return float(min(1.0, tot))
 
-
 def _prob_over_discreto(lam, soglia, dispersione=1.0):
-    """Calcola P(X > soglia) per variabili conteggio tennistiche (Poisson / Binomiale Negativa senza dipendenze esterne)."""
     if lam is None or np.isnan(lam) or lam <= 0:
         return 0.0
     k_int = int(np.floor(soglia))
@@ -611,9 +663,7 @@ def _prob_over_discreto(lam, soglia, dispersione=1.0):
     p_param = r_param / (r_param + lam)
     return float((1.0 - _nbinom_cdf_std(k_int, r_param, p_param)) * 100.0)
 
-
 def _prob_under_discreto(lam, soglia, dispersione=1.0):
-    """Calcola P(X <= soglia) per soglie intere o P(X < soglia) per soglie decimali (es. .5)."""
     if lam is None or np.isnan(lam) or lam <= 0:
         return 0.0
     if abs(soglia - round(soglia)) < 1e-9:
@@ -626,9 +676,7 @@ def _prob_under_discreto(lam, soglia, dispersione=1.0):
     p_param = r_param / (r_param + lam)
     return float(_nbinom_cdf_std(k_int, r_param, p_param) * 100.0)
 
-
 def _calcola_hold_e_break_pct(df_all, giocatore, superficie, peso_sup=0.7):
-    """Restituisce % di tenuta al servizio (hold) e % di break effettuati in risposta, con shrinkage."""
     needed = {'Game_Servizio_V', 'Game_Servizio_S', 'BP_Concessi_V', 'BP_Salvati_V', 'BP_Concessi_S', 'BP_Salvati_S'}
     if not needed.issubset(set(df_all.columns)):
         return 0.80, 0.20, 0
@@ -675,7 +723,6 @@ def _calcola_hold_e_break_pct(df_all, giocatore, superficie, peso_sup=0.7):
     return hold_fin, brk_fin, n_obs
 
 def _stima_stat_servizio_giocatore(df_all, giocatore, superficie, col_v, col_s, fallback_rate_per_game, peso_sup=0.7):
-    """Stima il tasso per game di servizio di un giocatore in ordine cronologico (ultimi 40 match con dato presente)."""
     has_cols = (col_v in df_all.columns) and (col_s in df_all.columns) and ('Game_Servizio_V' in df_all.columns) and ('Game_Servizio_S' in df_all.columns)
     if not has_cols:
         return fallback_rate_per_game, 0
@@ -715,9 +762,7 @@ def _stima_stat_servizio_giocatore(df_all, giocatore, superficie, col_v, col_s, 
     rate_finale = shrink * rate_stimato + (1.0 - shrink) * fallback_rate_per_game
     return max(0.01, rate_finale), n_obs
 
-
 def _stima_break_giocatore(df_all, giocatore, superficie, fallback_subiti_per_game, fallback_fatti_per_game, peso_sup=0.7):
-    """Stima break subiti per proprio game di servizio e break effettuati per game di servizio dell'avversario."""
     needed = {'BP_Concessi_V', 'BP_Salvati_V', 'BP_Concessi_S', 'BP_Salvati_S', 'Game_Servizio_V', 'Game_Servizio_S'}
     if not needed.issubset(set(df_all.columns)):
         return fallback_subiti_per_game, fallback_fatti_per_game
@@ -762,9 +807,7 @@ def _stima_break_giocatore(df_all, giocatore, superficie, fallback_subiti_per_ga
 
     return rate_sub, rate_fat
 
-
 def calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match):
-    """Calcola valori attesi (lambda) per Ace, Doppi Falli e Break in base ai tassi per game di servizio."""
     base_ace_g = {'Hard': 0.56, 'Clay': 0.34, 'Grass': 0.64}.get(superficie, 0.50)
     base_df_g = {'Hard': 0.20, 'Clay': 0.19, 'Grass': 0.22}.get(superficie, 0.20)
     base_brk_g = {'Hard': 0.19, 'Clay': 0.24, 'Grass': 0.16}.get(superficie, 0.20)
@@ -772,7 +815,6 @@ def calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match):
     hold1, _, _ = _calcola_hold_e_break_pct(df_all, g1, superficie)
     hold2, _, _ = _calcola_hold_e_break_pct(df_all, g2, superficie)
 
-    # I giocatori che tengono meglio il servizio tendono a giocare più game di servizio a parità di game totali
     tot_hold = max(0.5, hold1 + hold2)
     quota_gm1 = 0.42 + 0.12 * (hold1 / tot_hold)
     quota_gm2 = 0.42 + 0.12 * (hold2 / tot_hold)
@@ -788,7 +830,6 @@ def calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match):
     sub1_r, fat1_r = _stima_break_giocatore(df_all, g1, superficie, base_brk_g, base_brk_g)
     sub2_r, fat2_r = _stima_break_giocatore(df_all, g2, superficie, base_brk_g, base_brk_g)
 
-    # Stima indipendente per ciascun battitore basata sul proprio tasso per game di servizio
     ace1_att = max(0.5, ace_r1 * gm1_att)
     ace2_att = max(0.5, ace_r2 * gm2_att)
     ace_tot_att = ace1_att + ace2_att
@@ -801,7 +842,6 @@ def calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match):
     brk2_sub_att = max(0.2, np.sqrt(sub2_r * fat1_r) * gm2_att)
     brk_tot_att = brk1_sub_att + brk2_sub_att
 
-    # Soglia centrale (floor(lam) + 0.5) così sia Over che Under abbiano probabilità realistiche e comparabili
     def _soglia_centrale(val_att):
         return max(1.5, np.floor(val_att) + 0.5)
 
@@ -841,10 +881,8 @@ def calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match):
     }
 
 def _deduci_contesto_torneo(nome_torneo, superficie_default='Hard'):
-    """Deduce superficie probabile, formato (3 o 5 set) e peso categoria dal nome del torneo ATP."""
     t = str(nome_torneo or '').lower()
 
-    # Superficie
     sup = superficie_default
     if any(k in t for k in ['roland garros', 'french open', 'monte carlo', 'monte-carlo', 'madrid', 'rome', 'internazionali', 'hamburg', 'geneva', 'lyon', 'munich', 'kitzbuhel', 'umag', 'bastad', 'gstaad', 'buenos aires', 'rio', 'santiago', 'cordoba', 'estoril', 'marrakech', 'barcelona', 'bucharest']):
         sup = 'Clay'
@@ -853,10 +891,8 @@ def _deduci_contesto_torneo(nome_torneo, superficie_default='Hard'):
     elif any(k in t for k in ['australian open', 'us open', 'indian wells', 'miami', 'cincinnati', 'toronto', 'montreal', 'shanghai', 'paris masters', 'rolex paris', 'beijing', 'tokyo', 'vienna', 'basel', 'dubai', 'doha', 'brisbane', 'adelaide', 'auckland', 'hong kong', 'united cup', 'atp finals', 'nitto atp finals', 'acapulco', 'los cabos', 'dallas', 'delray', 'winston-salem', 'metz', 'montpellier', 'marseille', 'rotterdam', 'antwerp', 'stockholm', 'almaty', 'chengdu', 'hangzhou', 'zhuhai']):
         sup = 'Hard'
 
-    # Formato (Best of 5 per Slam)
     bo = 5 if any(k in t for k in ['australian open', 'roland garros', 'french open', 'wimbledon', 'us open']) else 3
 
-    # Categoria / Peso torneo
     if bo == 5:
         cat = 'Grand Slam'
         peso_cat = 1.12
@@ -888,18 +924,31 @@ def _deduci_contesto_torneo(nome_torneo, superficie_default='Hard'):
 
     return sup, bo, cat, peso_cat, k_mult
 
-def _normalizza_nome_espn_atp(nome_completo):
-    """Converte 'Carlos Alcaraz' in 'Alcaraz C.' per abbinarlo al formato tennis-data."""
-    parts = str(nome_completo).strip().split()
-    if len(parts) < 2:
-        return str(nome_completo).strip()
-    iniziale = parts[0][0].upper() + "."
-    cognome = " ".join(parts[1:])
-    return f"{cognome} {iniziale}"
+def _normalizza_nome_espn_atp(nome_completo, nomi_db=None):
+    """Converte 'Carlos Alcaraz' o 'Josef Schwaerzler' in formato compatibile con il database."""
+    s = re.sub(r'\s+', ' ', str(nome_completo).strip())
+    if not s:
+        return s
+    parts = s.split()
+    if len(parts) >= 2:
+        iniziale = parts[0][0].upper() + "."
+        cognome = " ".join(parts[1:])
+        cand_1 = normalizza_nome_giocatore(f"{cognome} {iniziale}", nomi_db)
+        if nomi_db and cand_1 in nomi_db:
+            return cand_1
+        if len(parts) >= 3:
+            iniziali_2 = "".join([p[0].upper() + "." for p in parts[:2]])
+            cognome_2 = " ".join(parts[2:])
+            cand_2 = normalizza_nome_giocatore(f"{cognome_2} {iniziali_2}", nomi_db)
+            if nomi_db and cand_2 in nomi_db:
+                return cand_2
+        return cand_1
+    return normalizza_nome_giocatore(s, nomi_db)
 
 @st.cache_data(ttl=1800)
-def scarica_prossimi_match_atp():
+def scarica_prossimi_match_atp(nomi_db_tuple=None):
     """Scarica eventuali match ATP in programma o live dal tabellone ESPN."""
+    nomi_db = set(nomi_db_tuple) if nomi_db_tuple else None
     partite = []
     try:
         req = urllib.request.Request(
@@ -937,8 +986,8 @@ def scarica_prossimi_match_atp():
                                     'Best_Of': bo_m,
                                     'G1_raw': p1_raw,
                                     'G2_raw': p2_raw,
-                                    'G1': _normalizza_nome_espn_atp(p1_raw),
-                                    'G2': _normalizza_nome_espn_atp(p2_raw),
+                                    'G1': _normalizza_nome_espn_atp(p1_raw, nomi_db),
+                                    'G2': _normalizza_nome_espn_atp(p2_raw, nomi_db),
                                     'Stato': '🔴 Live' if status_state == 'in' else '⏳ In programma'
                                 })
     except Exception:
@@ -952,6 +1001,8 @@ if not os.path.exists(DATA_FILE):
 
 df_all = carica_dati()
 data_max = df_all['Data_dt'].max()
+anni_min = int(df_all['Stagione'].min()) if 'Stagione' in df_all.columns and df_all['Stagione'].notna().any() else int(data_max.year)
+anni_max = int(df_all['Stagione'].max()) if 'Stagione' in df_all.columns and df_all['Stagione'].notna().any() else int(data_max.year)
 
 # Sidebar: Controlli Motore
 with st.sidebar:
@@ -995,7 +1046,7 @@ elo_gen, elo_sup, stats_giocatore, df_pred_storico = calcola_rating_elo(
 
 # Intestazione principale
 st.title("🎾 Analizzatore Match & Tip ATP Tennis")
-st.caption(f"Database storico: {len(df_all)} partite (2000–2026) | Ultimo match registrato: {data_max.strftime('%d/%m/%Y')}")
+st.caption(f"Database storico: {len(df_all)} partite ({anni_min}–{anni_max}) | Ultimo match registrato: {data_max.strftime('%d/%m/%Y')}")
 
 tab_prossime, tab_confronto, tab_ranking, tab_verifica = st.tabs([
     "📅 Prossime Partite ATP (Automatico)",
@@ -1004,13 +1055,13 @@ tab_prossime, tab_confronto, tab_ranking, tab_verifica = st.tabs([
     "📈 Verifica Tip Passati"
 ])
 
-# Lista giocatori ordinata per attività recente (2025-2026 in cima)
 df_rec = df_all[df_all['Stagione'].isin([2025, 2026])]
 giocatori_attivi = sorted(set(df_rec['Vincitore']).union(set(df_rec['Sconfitto'])))
 tutti_giocatori = sorted(set(df_all['Vincitore']).union(set(df_all['Sconfitto'])))
 lista_giocatori = giocatori_attivi + [g for g in tutti_giocatori if g not in giocatori_attivi]
+nomi_db_tuple = tuple(tutti_giocatori)
 
-prossimi_atp = scarica_prossimi_match_atp()
+prossimi_atp = scarica_prossimi_match_atp(nomi_db_tuple)
 
 with tab_prossime:
     st.subheader("🗓️ Match ATP in Programma / Live")
@@ -1047,9 +1098,8 @@ with tab_prossime:
         st.info("Nessun torneo ATP del circuito maggiore in corso in questo momento (pausa off-season / dicembre). Usa la seconda scheda per simulare qualsiasi sfida ATP su Hard, Clay o Grass!")
 
 with tab_confronto:
-    # Assicura che eventuali giocatori dei match live/in programma siano selezionabili anche se nuovi nel DB
-    giocatori_live = [m['G1'] for m in prossimi_atp] + [m['G2'] for m in prossimi_atp]
-    lista_giocatori_completa = list(dict.fromkeys(lista_giocatori + giocatori_live))
+    giocatori_live = [normalizza_nome_giocatore(m['G1'], set(tutti_giocatori)) for m in prossimi_atp] + [normalizza_nome_giocatore(m['G2'], set(tutti_giocatori)) for m in prossimi_atp]
+    lista_giocatori_completa = list(dict.fromkeys(lista_giocatori + [g for g in giocatori_live if g]))
 
     lista_sup = ["Hard", "Clay", "Grass"]
     lista_fmt = ["Best of 3", "Best of 5"]
@@ -1063,8 +1113,10 @@ with tab_confronto:
         if scelta != "— Selezione manuale —" and scelta in opzioni_list:
             m_obj = match_list[opzioni_list.index(scelta) - 1]
             sup_c, bo_c, cat_c, _, _ = _deduci_contesto_torneo(m_obj.get('Torneo', ''), m_obj.get('Superficie', 'Hard'))
-            st.session_state["_atp_g1"] = m_obj['G1']
-            st.session_state["_atp_g2"] = m_obj['G2']
+            g1_norm = normalizza_nome_giocatore(m_obj['G1'], set(lista_giocatori_completa))
+            g2_norm = normalizza_nome_giocatore(m_obj['G2'], set(lista_giocatori_completa))
+            st.session_state["_atp_g1"] = g1_norm if g1_norm in lista_giocatori_completa else def_man_g1
+            st.session_state["_atp_g2"] = g2_norm if g2_norm in lista_giocatori_completa else def_man_g2
             st.session_state["_atp_sup"] = sup_c if sup_c in lista_sup else "Hard"
             st.session_state["_atp_fmt"] = "Best of 5" if bo_c == 5 else "Best of 3"
             st.session_state["_atp_cat"] = cat_c if cat_c in lista_cat else "ATP 250 / Tour"
@@ -1096,9 +1148,11 @@ with tab_confronto:
             match_sel = prossimi_atp[opzioni_match.index(scelta_rapida) - 1]
 
     if "_atp_g1" not in st.session_state or st.session_state["_atp_g1"] not in lista_giocatori_completa:
-        st.session_state["_atp_g1"] = match_sel['G1'] if match_sel else def_man_g1
+        g1_init = normalizza_nome_giocatore(match_sel['G1'], set(lista_giocatori_completa)) if match_sel else def_man_g1
+        st.session_state["_atp_g1"] = g1_init if g1_init in lista_giocatori_completa else def_man_g1
     if "_atp_g2" not in st.session_state or st.session_state["_atp_g2"] not in lista_giocatori_completa:
-        st.session_state["_atp_g2"] = match_sel['G2'] if match_sel else def_man_g2
+        g2_init = normalizza_nome_giocatore(match_sel['G2'], set(lista_giocatori_completa)) if match_sel else def_man_g2
+        st.session_state["_atp_g2"] = g2_init if g2_init in lista_giocatori_completa else def_man_g2
     if "_atp_sup" not in st.session_state or st.session_state["_atp_sup"] not in lista_sup:
         st.session_state["_atp_sup"] = "Hard"
     if "_atp_fmt" not in st.session_state or st.session_state["_atp_fmt"] not in lista_fmt:
@@ -1106,7 +1160,6 @@ with tab_confronto:
     if "_atp_cat" not in st.session_state or st.session_state["_atp_cat"] not in lista_cat:
         st.session_state["_atp_cat"] = "ATP 250 / Tour"
 
-    # Se l'utente aveva già selezionato il match prima di questo aggiornamento (cache vecchia), riallinea una volta
     if match_sel and st.session_state.get("_atp_sync_v2") != scelta_rapida:
         st.session_state["_atp_sync_v2"] = scelta_rapida
         _, _, cat_sync, _, _ = _deduci_contesto_torneo(match_sel.get('Torneo', ''), match_sel.get('Superficie', 'Hard'))
@@ -1115,15 +1168,18 @@ with tab_confronto:
 
     col_c1, col_c2, col_c3, col_c4, col_c5 = st.columns([1.9, 1.9, 1.1, 1.1, 1.4])
     with col_c1:
-        g1 = st.selectbox("🎾 Giocatore 1", lista_giocatori_completa, key="_atp_g1")
+        g1_raw_sel = st.selectbox("🎾 Giocatore 1", lista_giocatori_completa, key="_atp_g1")
     with col_c2:
-        g2 = st.selectbox("🎾 Giocatore 2", lista_giocatori_completa, key="_atp_g2")
+        g2_raw_sel = st.selectbox("🎾 Giocatore 2", lista_giocatori_completa, key="_atp_g2")
     with col_c3:
         superficie = st.selectbox("🏟️ Superficie", lista_sup, key="_atp_sup")
     with col_c4:
         formato = st.selectbox("🏆 Formato", lista_fmt, key="_atp_fmt")
     with col_c5:
         cat_torneo_sel = st.selectbox("🎖️ Categoria Torneo", lista_cat, key="_atp_cat")
+
+    g1 = normalizza_nome_giocatore(g1_raw_sel, set(lista_giocatori_completa))
+    g2 = normalizza_nome_giocatore(g2_raw_sel, set(lista_giocatori_completa))
 
     col_q1, col_q2 = st.columns(2)
     with col_q1:
@@ -1257,7 +1313,7 @@ with tab_confronto:
 
 with tab_ranking:
     st.subheader("🏆 Classifica Rating Elo Attuale (Giocatori Attivi 2025–2026)")
-    st.caption("Nota: il database termina al 22/11/2026 e non include gli aggiornamenti di classifica successivi (es. il ranking ATP attuale vede Zverev n.1, Sinner n.2 e Alcaraz n.3). 'Ultimo Rank DB' indica il ranking registrato all'ultimo match del giocatore nel file.")
+    st.caption(f"Nota: il database termina al {data_max.strftime('%d/%m/%Y')} e non include eventuali aggiornamenti di classifica successivi. 'Ultimo Rank DB' indica il ranking registrato all'ultimo match del giocatore nel file.")
     righe_rank = []
     for g in giocatori_attivi:
         r_g = elo_gen.get(g, 1500.0)
@@ -1377,7 +1433,7 @@ with tab_verifica:
         brier_val = float(np.mean(errs_g)) if errs_g else np.nan
         brier_label = "Errore Medio Game (MAE)"
 
-    else:  # Tie-Break Match
+    else:
         df_tb = df_sub_ver[df_sub_ver['TB_Real'].notna() & df_sub_ver['Prob_TB_Att'].notna()].copy()
         for _, r in df_tb.iterrows():
             p_tb = float(r['Prob_TB_Att'])
