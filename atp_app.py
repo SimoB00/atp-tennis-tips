@@ -318,13 +318,22 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     media_game_set_tot = ((mg1 + mg2) / 2.0) * 2.0
 
     # Generazione Tip dinamica e coerente con la soglia impostata
+    # Se uno o entrambi i giocatori hanno pochi match nello storico (< 10), alziamo leggermente la soglia
+    # richiesta per i Tip suggeriti per evitare segnali troppo aggressivi su dati scarsi.
+    min_match_sfida = min(n_m1, n_m2)
+    soglia_tip_eff = float(soglia_tip)
+    if min_match_sfida < 6:
+        soglia_tip_eff = min(85.0, float(soglia_tip) + 8.0)
+    elif min_match_sfida < 10:
+        soglia_tip_eff = min(85.0, float(soglia_tip) + 4.0)
+
     tips = []
     p1_pct = p1 * 100.0
     p2_pct = p2 * 100.0
 
     # 1. Vittoria secca / Scomposizione 2-0 vs 2-1 / Sfida aperta
     p3_frac = prob_3_set / 100.0
-    if p1_pct >= soglia_tip:
+    if p1_pct >= soglia_tip_eff:
         tips.append(f"Vittoria {g1} ({p1_pct:.1f}%)")
         if al_meglio_di == 3:
             p1_2_0 = p1_pct * (1.0 - p3_frac * 0.85)
@@ -333,7 +342,7 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
                 tips.append(f"2-0 Secco {g1} (~{p1_2_0:.0f}% vs 2-1 ~{p1_2_1:.0f}%)")
             elif p1_2_1 >= 22.0:
                 tips.append(f"Vittoria {g1} — possibile 2-1 (~{p1_2_1:.0f}%)")
-    elif p2_pct >= soglia_tip:
+    elif p2_pct >= soglia_tip_eff:
         tips.append(f"Vittoria {g2} ({p2_pct:.1f}%)")
         if al_meglio_di == 3:
             p2_2_0 = p2_pct * (1.0 - p3_frac * 0.85)
@@ -353,7 +362,7 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     p1_1set_win = 50.0 + ((p1_pct - 50.0) * 0.86) + forma_diff_1s
     p1_1set_win = max(18.0, min(84.0, p1_1set_win))
     p2_1set_win = 100.0 - p1_1set_win
-    soglia_1set_win = max(62.0, soglia_tip)
+    soglia_1set_win = max(62.0, soglia_tip_eff)
     if p1_1set_win >= soglia_1set_win:
         tips.append(f"1° Set {g1} ({p1_1set_win:.0f}%)")
     elif p2_1set_win >= soglia_1set_win:
@@ -375,10 +384,10 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     p1_1set = stima_1plus_set(p1_pct, forma1_sup, n1_sup)
     p2_1set = stima_1plus_set(p2_pct, forma2_sup, n2_sup)
 
-    soglia_1set = max(72.0, soglia_tip + 7.0)
-    if p1_pct < soglia_tip and p1_1set >= soglia_1set:
+    soglia_1set = max(72.0, soglia_tip_eff + 7.0)
+    if p1_pct < soglia_tip_eff and p1_1set >= soglia_1set:
         tips.append(f"{g1} +1.5 Set / Almeno 1 Set ({p1_1set:.0f}%)")
-    if p2_pct < soglia_tip and p2_1set >= soglia_1set:
+    if p2_pct < soglia_tip_eff and p2_1set >= soglia_1set:
         tips.append(f"{g2} +1.5 Set / Almeno 1 Set ({p2_1set:.0f}%)")
 
     # 4. Over / Under Game Totali con peso a media game/set, 3° set e equilibrio del match
@@ -411,7 +420,7 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
 
     # 6b. Ace, Doppi Falli e Break (modello per game di servizio pesato su superficie e durata attesa)
     st_serv = calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match)
-    soglia_stat_tip = max(52.0, float(soglia_tip) - 11.0)
+    soglia_stat_tip = max(52.0, float(soglia_tip_eff) - 11.0)
 
     if st_serv['p_over_ace_tot'] >= soglia_stat_tip:
         tips.append(f"Over {st_serv['soglia_ace_tot']:.1f} Ace ({st_serv['p_over_ace_tot']:.0f}%, attesi {st_serv['ace_tot_att']:.1f})")
@@ -475,20 +484,32 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
 
     # Bilanciamo la selezione della Singola Top evitando che "Almeno 1 Set (+1.5 Set)" o "1° Set" monopolizzino
     # ogni match e privilegiando mercati con stima solida e quota equa sensata (tra ~1.22 e ~2.20 quando possibile)
+    # Quando il campione storico è ridotto (< 10 match per almeno un giocatore), applichiamo
+    # un fattore di cautela alle probabilità dei candidati per la Singola Top ed evitiamo di
+    # spacciare per "alta probabilità" stime appoggiate su pochi dati o sui valori medi/fallback.
+    min_match_sfida = min(n_m1, n_m2)
+    fattore_campione = 1.0
+    if min_match_sfida < 6:
+        fattore_campione = 0.72
+    elif min_match_sfida < 10:
+        fattore_campione = 0.84
+
     candidati_pesati = []
     for merc, lbl, pr in candidati_singola:
+        pr_cauta = float(pr) * fattore_campione
         peso_merc = 1.0
         if merc == "Handicap Set":
-            # Leggera penalizzazione di graduatoria così non ruba sempre il posto a Vittoria / Game / Statistiche con valore simile
             peso_merc = 0.90
         elif merc == "1° Set":
             peso_merc = 0.95
-        elif pr < 52.0:
+        elif pr_cauta < 52.0:
             peso_merc = 0.85
-        candidati_pesati.append((merc, lbl, pr, pr * peso_merc))
+        candidati_pesati.append((merc, lbl, pr_cauta, pr_cauta * peso_merc))
 
     candidati_pesati.sort(key=lambda x: x[3], reverse=True)
-    miglior_singola = (candidati_pesati[0][0], candidati_pesati[0][1], candidati_pesati[0][2]) if candidati_pesati else None
+    miglior_singola = None
+    if candidati_pesati and candidati_pesati[0][2] >= 55.0:
+        miglior_singola = (candidati_pesati[0][0], candidati_pesati[0][1], candidati_pesati[0][2])
 
     return {
         **st_serv,
@@ -514,6 +535,7 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
         'n_match_1': n_m1,
         'n_match_2': n_m2,
         'basso_campione': (n_m1 < 10 or n_m2 < 10),
+        'soglia_tip_eff': soglia_tip_eff,
         'tips': tips
     }
 
@@ -1103,7 +1125,7 @@ with tab_confronto:
     if res.get('basso_campione'):
         st.warning(
             f"⚠️ Campione storico limitato nel database: **{g1}** ha **{res['n_match_1']}** match registrati e **{g2}** ha **{res['n_match_2']}** match registrati. "
-            "In sfide con pochi match nello storico (es. tornei giovanili/Next Gen o giocatori emergenti), prendi le percentuali con cautela e confrontale sempre con le quote reali."
+            f"In sfide con pochi match nello storico (es. tornei giovanili/Next Gen o giocatori emergenti), il modello alza automaticamente la soglia dei Tip a **{res['soglia_tip_eff']:.0f}%** e riduce la cautela sulla Singola Top: prendi comunque le percentuali con cautela e confrontale con le quote reali."
         )
     st.subheader(f"📊 Probabilità Vittoria ({cat_torneo_sel} · {superficie} — {formato}): {g1} vs {g2}")
 
@@ -1129,12 +1151,22 @@ with tab_confronto:
     if ms:
         merc_s, label_s, prob_s = ms
         quota_equa_s = 100.0 / max(1.0, prob_s)
+        stato_camp_txt = (
+            f"Campione ridotto ({g1}: {res['n_match_1']} match, {g2}: {res['n_match_2']} match — prob. ridimensionata per cautela)"
+            if res.get('basso_campione')
+            else f"Campione storico solido ({g1}: {res['n_match_1']} match, {g2}: {res['n_match_2']} match)"
+        )
         st.markdown(
             f'<div class="singola-box">'
-            f'<div style="color:#E2E8F0;font-size:0.95rem;margin-bottom:8px;">Giocata singola più solida del match (Mercato: <b style="color:#38BDF8;">{merc_s}</b> · Quota equa modello: <b style="color:#38BDF8;">@{quota_equa_s:.2f}</b>)</div>'
+            f'<div style="color:#E2E8F0;font-size:0.95rem;margin-bottom:8px;">Giocata singola più solida del match (Mercato: <b style="color:#38BDF8;">{merc_s}</b> · Quota equa modello: <b style="color:#38BDF8;">@{quota_equa_s:.2f}</b> · <i>{stato_camp_txt}</i>)</div>'
             f'<span class="singola-leg">🎯 {label_s} — <b>{prob_s:.1f}%</b></span>'
             f'</div>',
             unsafe_allow_html=True
+        )
+    else:
+        st.info(
+            f"Nessuna singola sopra soglia di affidabilità per questo match (campione storico: {g1} {res['n_match_1']} match, {g2} {res['n_match_2']} match). "
+            "Con pochi dati storici il modello evita di proporre una singola ad alta probabilità."
         )
 
     st.divider()
