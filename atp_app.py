@@ -526,10 +526,11 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     p_un_gm_tot = _prob_under_discreto(game_attesi_match, soglia_un_gm_tot, dispersione=1.6)
 
     soglia_tot_tip = max(60.0, float(soglia_tip_eff) - 4.0)
+    torneo_lbl_tot = f" [{torneo_nome}]" if torneo_nome else ""
     if p_ov_gm_tot >= soglia_tot_tip:
-        tips.append(f"Over {soglia_ov_gm_tot:.1f} Game Totali{torneo_tag} ({p_ov_gm_tot:.0f}%, attesi {game_attesi_match:.1f} su {superficie})")
+        tips.append(f"Over {soglia_ov_gm_tot:.1f} Game Totali{torneo_lbl_tot} ({p_ov_gm_tot:.0f}%, attesi {game_attesi_match:.1f} su {superficie})")
     elif p_un_gm_tot >= soglia_tot_tip:
-        tips.append(f"Under {soglia_un_gm_tot:.1f} Game Totali{torneo_tag} ({p_un_gm_tot:.0f}%, attesi {game_attesi_match:.1f} su {superficie})")
+        tips.append(f"Under {soglia_un_gm_tot:.1f} Game Totali{torneo_lbl_tot} ({p_un_gm_tot:.0f}%, attesi {game_attesi_match:.1f} su {superficie})")
 
     sup_tb_bonus = {'Grass': 0.065, 'Hard': 0.02, 'Clay': -0.045}.get(superficie, 0.0)
     base_ref_set = 6.5 if is_ng else 9.6
