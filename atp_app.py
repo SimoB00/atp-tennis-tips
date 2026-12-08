@@ -535,6 +535,10 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     gm_g1 = _stima_game_giocatore(df_all, g1, superficie, p1_pct, p1_1set, game_attesi_match, al_meglio_di=al_meglio_di, is_next_gen=is_ng)
     gm_g2 = _stima_game_giocatore(df_all, g2, superficie, p2_pct, p2_1set, game_attesi_match, al_meglio_di=al_meglio_di, is_next_gen=is_ng)
     hcp_info = _calcola_handicap_games(g1, g2, gm_g1, gm_g2, p1_pct, p2_pct, game_attesi_match, al_meglio_di=al_meglio_di, is_next_gen=is_ng)
+    extra_1s_combo = _stima_1set_games_e_combo(
+        df_all, g1, g2, superficie, p1_pct, p2_pct, p1_1set_win, p2_1set_win,
+        game_attesi_match, al_meglio_di=al_meglio_di, is_next_gen=is_ng
+    )
     soglia_stat_tip = max(58.0, float(soglia_tip_eff) - 5.0)
 
     if st_serv['p_over_ace_tot'] >= soglia_stat_tip:
@@ -551,6 +555,16 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
         tips.append(f"Over {st_serv['soglia_brk_tot']:.1f} Break ({st_serv['p_over_brk_tot']:.0f}%, attesi {st_serv['brk_tot_att']:.1f})")
     elif st_serv['p_under_brk_tot'] >= soglia_stat_tip:
         tips.append(f"Under {st_serv['soglia_brk_under']:.1f} Break ({st_serv['p_under_brk_tot']:.0f}%, attesi {st_serv['brk_tot_att']:.1f})")
+
+    if st_serv['p_over_bp_tot'] >= (soglia_stat_tip + 2.0):
+        tips.append(f"Over {st_serv['soglia_bp_tot']:.1f} Palle Break ({st_serv['p_over_bp_tot']:.0f}%, attese {st_serv['bp_tot_att']:.1f})")
+    elif st_serv['p_under_bp_tot'] >= (soglia_stat_tip + 2.0):
+        tips.append(f"Under {st_serv['soglia_bp_tot']:.1f} Palle Break ({st_serv['p_under_bp_tot']:.0f}%, attese {st_serv['bp_tot_att']:.1f})")
+
+    if extra_1s_combo['p_over_s1_game'] >= (soglia_stat_tip + 2.0):
+        tips.append(f"Over {extra_1s_combo['soglia_s1_game']:.1f} Game 1° Set ({extra_1s_combo['p_over_s1_game']:.0f}%, attesi {extra_1s_combo['s1_game_att']:.1f})")
+    elif extra_1s_combo['p_under_s1_game'] >= (soglia_stat_tip + 2.0):
+        tips.append(f"Under {extra_1s_combo['soglia_s1_game']:.1f} Game 1° Set ({extra_1s_combo['p_under_s1_game']:.0f}%, attesi {extra_1s_combo['s1_game_att']:.1f})")
 
     if st_serv['p_over_brk_g1'] >= (soglia_stat_tip + 3.0):
         tips.append(f"{g1} Over {st_serv['soglia_brk_g1']:.1f} Break ({st_serv['p_over_brk_g1']:.0f}%, attesi {st_serv['brk2_sub_att']:.1f})")
@@ -649,6 +663,9 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     candidati_singola.append(("Game Servizio", f"{g2} Over {gm_g2['soglia_srv']:.1f} Game Servizio (attesi {gm_g2['game_srv_att']:.1f})", gm_g2['p_over_srv']))
     candidati_singola.append(("Game Servizio", f"{g2} Under {gm_g2['soglia_srv']:.1f} Game Servizio (attesi {gm_g2['game_srv_att']:.1f})", gm_g2['p_under_srv']))
     candidati_singola.extend(hcp_info['candidati'])
+    candidati_singola.append(("Palle Break", f"Over {st_serv['soglia_bp_tot']:.1f} Palle Break (attese {st_serv['bp_tot_att']:.1f})", float(st_serv['p_over_bp_tot'])))
+    candidati_singola.append(("Palle Break", f"Under {st_serv['soglia_bp_tot']:.1f} Palle Break (attese {st_serv['bp_tot_att']:.1f})", float(st_serv['p_under_bp_tot'])))
+    candidati_singola.extend(extra_1s_combo['candidati'])
 
     candidati_pesati = []
     for merc, lbl, pr in candidati_singola:
@@ -714,6 +731,7 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
         'basso_campione': (n_m1 < 10 or n_m2 < 10),
         'risultati_fissi': _calcola_risultati_esatti_probabili(g1, g2, p1_pct, p2_pct, prob_3_set, al_meglio_di=al_meglio_di),
         'handicap_games': hcp_info,
+        'extra_1s_combo': extra_1s_combo,
         'gm_g1': gm_g1,
         'gm_g2': gm_g2,
         'soglia_tip_eff': soglia_tip_eff,
@@ -854,6 +872,115 @@ def _stima_stat_servizio_giocatore(df_all, giocatore, superficie, col_v, col_s, 
     shrink = min(1.0, n_obs / 15.0)
     rate_finale = shrink * rate_stimato + (1.0 - shrink) * fallback_rate_per_game
     return max(0.01, rate_finale), n_obs
+
+
+def _stima_palle_break_giocatore(df_all, giocatore, superficie, fallback_bp_per_gm=0.34, peso_sup=0.7):
+    needed = {'BP_Concessi_V', 'BP_Concessi_S', 'Game_Servizio_V', 'Game_Servizio_S'}
+    if not needed.issubset(set(df_all.columns)):
+        return fallback_bp_per_gm, fallback_bp_per_gm
+
+    sub_w = df_all[(df_all['Vincitore'] == giocatore) & df_all['BP_Concessi_V'].notna() & df_all['Game_Servizio_V'].notna() & (df_all['Game_Servizio_V'] > 0)].tail(35).copy()
+    sub_l = df_all[(df_all['Sconfitto'] == giocatore) & df_all['BP_Concessi_S'].notna() & df_all['Game_Servizio_S'].notna() & (df_all['Game_Servizio_S'] > 0)].tail(35).copy()
+
+    aff_num, aff_den, aff_wgt = [], [], []
+    for idx_pos, (_, r) in enumerate(sub_w.iterrows()):
+        wf = (0.5 + 0.5 * ((idx_pos + 1) / max(1, len(sub_w)))) * (1.0 if r.get('Superficie') == superficie else peso_sup)
+        aff_num.append(max(0.0, float(r['BP_Concessi_V'])))
+        aff_den.append(float(r['Game_Servizio_V']))
+        aff_wgt.append(wf)
+    for idx_pos, (_, r) in enumerate(sub_l.iterrows()):
+        wf = (0.5 + 0.5 * ((idx_pos + 1) / max(1, len(sub_l)))) * (1.0 if r.get('Superficie') == superficie else peso_sup)
+        aff_num.append(max(0.0, float(r['BP_Concessi_S'])))
+        aff_den.append(float(r['Game_Servizio_S']))
+        aff_wgt.append(wf)
+
+    rate_aff = fallback_bp_per_gm
+    if len(aff_num) >= 4 and sum(aff_den) > 0:
+        r_a = float(np.sum(np.array(aff_wgt) * np.array(aff_num)) / np.sum(np.array(aff_wgt) * np.array(aff_den)))
+        sh = min(1.0, len(aff_num) / 15.0)
+        rate_aff = max(0.05, min(0.85, sh * r_a + (1.0 - sh) * fallback_bp_per_gm))
+
+    sub_rw = df_all[(df_all['Vincitore'] == giocatore) & df_all['BP_Concessi_S'].notna() & df_all['Game_Servizio_S'].notna() & (df_all['Game_Servizio_S'] > 0)].tail(35).copy()
+    sub_rl = df_all[(df_all['Sconfitto'] == giocatore) & df_all['BP_Concessi_V'].notna() & df_all['Game_Servizio_V'].notna() & (df_all['Game_Servizio_V'] > 0)].tail(35).copy()
+
+    proc_num, proc_den, proc_wgt = [], [], []
+    for idx_pos, (_, r) in enumerate(sub_rw.iterrows()):
+        wf = (0.5 + 0.5 * ((idx_pos + 1) / max(1, len(sub_rw)))) * (1.0 if r.get('Superficie') == superficie else peso_sup)
+        proc_num.append(max(0.0, float(r['BP_Concessi_S'])))
+        proc_den.append(float(r['Game_Servizio_S']))
+        proc_wgt.append(wf)
+    for idx_pos, (_, r) in enumerate(sub_rl.iterrows()):
+        wf = (0.5 + 0.5 * ((idx_pos + 1) / max(1, len(sub_rl)))) * (1.0 if r.get('Superficie') == superficie else peso_sup)
+        proc_num.append(max(0.0, float(r['BP_Concessi_V'])))
+        proc_den.append(float(r['Game_Servizio_V']))
+        proc_wgt.append(wf)
+
+    rate_proc = fallback_bp_per_gm
+    if len(proc_num) >= 4 and sum(proc_den) > 0:
+        r_p = float(np.sum(np.array(proc_wgt) * np.array(proc_num)) / np.sum(np.array(proc_wgt) * np.array(proc_den)))
+        sh = min(1.0, len(proc_num) / 15.0)
+        rate_proc = max(0.05, min(0.85, sh * r_p + (1.0 - sh) * fallback_bp_per_gm))
+
+    return rate_aff, rate_proc
+
+def _stima_1set_games_e_combo(df_all, g1, g2, superficie, p1_pct, p2_pct, p1_1set_win, p2_1set_win, game_attesi_match, al_meglio_di=3, is_next_gen=False, peso_sup=0.7):
+    sub_w = df_all[(df_all['Vincitore'] == g1) & (df_all['Superficie'] == superficie) & df_all['Set1_V'].notna() & df_all['Set1_S'].notna()].tail(25)
+    sub_l = df_all[(df_all['Sconfitto'] == g1) & (df_all['Superficie'] == superficie) & df_all['Set1_V'].notna() & df_all['Set1_S'].notna()].tail(25)
+    s1_games = []
+    for _, r in sub_w.iterrows():
+        s1_games.append(float(r['Set1_V']) + float(r['Set1_S']))
+    for _, r in sub_l.iterrows():
+        s1_games.append(float(r['Set1_V']) + float(r['Set1_S']))
+
+    base_s1 = 6.8 if is_next_gen else {'Grass': 9.8, 'Hard': 9.5, 'Clay': 9.2}.get(superficie, 9.5)
+    if len(s1_games) >= 6:
+        s1_att = 0.65 * float(np.mean(s1_games)) + 0.35 * base_s1
+    else:
+        s1_att = base_s1
+
+    eq_1s = 1.0 - abs((p1_1set_win - p2_1set_win) / 100.0) * 0.7
+    s1_att = max(5.2 if is_next_gen else 7.8, s1_att * (0.95 + 0.10 * eq_1s))
+    soglia_s1 = max(5.5 if is_next_gen else 8.5, np.floor(s1_att) + 0.5)
+    p_over_s1 = _prob_over_discreto(s1_att, soglia_s1, dispersione=1.25)
+    p_under_s1 = 100.0 - p_over_s1
+
+    soglia_gm_tot = max(14.5 if is_next_gen else 19.5, np.floor(game_attesi_match) + 0.5)
+    p_ov_gm = _prob_over_discreto(game_attesi_match, soglia_gm_tot, dispersione=1.6) / 100.0
+    p_un_gm = 1.0 - p_ov_gm
+
+    pw1 = max(0.05, min(0.95, float(p1_pct) / 100.0))
+    pw2 = max(0.05, min(0.95, float(p2_pct) / 100.0))
+
+    fav_gap = abs(pw1 - pw2)
+    corr_un_g1 = min(0.12, fav_gap * 0.16)
+    corr_un_g2 = min(0.12, fav_gap * 0.16)
+
+    p_g1_un = max(5.0, min(90.0, pw1 * min(0.95, p_un_gm + corr_un_g1) * 100.0))
+    p_g1_ov = max(5.0, min(90.0, pw1 * max(0.05, p_ov_gm - corr_un_g1 * 0.7) * 100.0))
+    p_g2_un = max(5.0, min(90.0, pw2 * min(0.95, p_un_gm + corr_un_g2) * 100.0))
+    p_g2_ov = max(5.0, min(90.0, pw2 * max(0.05, p_ov_gm - corr_un_g2 * 0.7) * 100.0))
+
+    combo_cand = [
+        ("Combo Esito + Game", f"{g1} + Under {soglia_gm_tot:.1f} Game", p_g1_un),
+        ("Combo Esito + Game", f"{g1} + Over {soglia_gm_tot:.1f} Game", p_g1_ov),
+        ("Combo Esito + Game", f"{g2} + Under {soglia_gm_tot:.1f} Game", p_g2_un),
+        ("Combo Esito + Game", f"{g2} + Over {soglia_gm_tot:.1f} Game", p_g2_ov),
+        ("1° Set Game", f"Over {soglia_s1:.1f} Game 1° Set (attesi {s1_att:.1f})", p_over_s1),
+        ("1° Set Game", f"Under {soglia_s1:.1f} Game 1° Set (attesi {s1_att:.1f})", p_under_s1),
+    ]
+
+    return {
+        's1_game_att': float(s1_att),
+        'soglia_s1_game': float(soglia_s1),
+        'p_over_s1_game': float(p_over_s1),
+        'p_under_s1_game': float(p_under_s1),
+        'soglia_combo_game': float(soglia_gm_tot),
+        'p_g1_un_combo': float(p_g1_un),
+        'p_g1_ov_combo': float(p_g1_ov),
+        'p_g2_un_combo': float(p_g2_un),
+        'p_g2_ov_combo': float(p_g2_ov),
+        'candidati': combo_cand
+    }
 
 def _stima_break_giocatore(df_all, giocatore, superficie, fallback_subiti_per_game, fallback_fatti_per_game, peso_sup=0.7):
     needed = {'BP_Concessi_V', 'BP_Salvati_V', 'BP_Concessi_S', 'BP_Salvati_S', 'Game_Servizio_V', 'Game_Servizio_S'}
@@ -1173,7 +1300,21 @@ def calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match, i
     soglia_brk_g2 = _soglia_centrale(brk1_sub_att)
     p_over_brk_g2 = _prob_over_discreto(brk1_sub_att, soglia_brk_g2, dispersione=1.15)
 
+    base_bp_g = {'Hard': 0.34, 'Clay': 0.42, 'Grass': 0.28}.get(superficie, 0.34)
+    bp_aff1, bp_proc1 = _stima_palle_break_giocatore(df_all, g1, superficie, base_bp_g)
+    bp_aff2, bp_proc2 = _stima_palle_break_giocatore(df_all, g2, superficie, base_bp_g)
+
+    bp1_aff_att = max(0.5, np.sqrt(bp_aff1 * bp_proc2) * gm1_att * noad_brk_mult)
+    bp2_aff_att = max(0.5, np.sqrt(bp_aff2 * bp_proc1) * gm2_att * noad_brk_mult)
+    bp_tot_att = bp1_aff_att + bp2_aff_att
+
+    soglia_bp_tot = _soglia_centrale(bp_tot_att)
+    p_over_bp_tot = _prob_over_discreto(bp_tot_att, soglia_bp_tot, dispersione=1.45)
+    p_under_bp_tot = 100.0 - p_over_bp_tot
+
     return {
+        'bp1_aff_att': bp1_aff_att, 'bp2_aff_att': bp2_aff_att, 'bp_tot_att': bp_tot_att,
+        'soglia_bp_tot': soglia_bp_tot, 'p_over_bp_tot': p_over_bp_tot, 'p_under_bp_tot': p_under_bp_tot,
         'ace1_att': ace1_att, 'ace2_att': ace2_att, 'ace_tot_att': ace_tot_att,
         'soglia_ace_tot': soglia_ace_tot, 'p_over_ace_tot': p_over_ace_tot,
         'soglia_ace_under': soglia_ace_under, 'p_under_ace_tot': p_under_ace_tot,
@@ -1614,14 +1755,36 @@ with tab_confronto:
     st.subheader("🎯 Risultati Fissi Probabili")
     st.dataframe(pd.DataFrame(res['risultati_fissi']), hide_index=True, use_container_width=True)
 
-    st.subheader("🎾 Statistiche Attese Servizio & Break (Ace, DF, Break)")
+    st.subheader("🎾 Statistiche Attese Servizio & Break (Ace, DF, Break, Palle Break)")
     df_serv_box = pd.DataFrame({
-        "Mercato / Metrica": ["Ace Attesi", "Doppi Falli Attesi", "Break Subiti Attesi", "Break Effettuati Attesi"],
-        g1: [f"{res['ace1_att']:.1f}", f"{res['df1_att']:.1f}", f"{res['brk1_sub_att']:.1f}", f"{res['brk2_sub_att']:.1f}"],
-        g2: [f"{res['ace2_att']:.1f}", f"{res['df2_att']:.1f}", f"{res['brk2_sub_att']:.1f}", f"{res['brk1_sub_att']:.1f}"],
-        "Totale Match Atteso": [f"{res['ace_tot_att']:.1f}", f"{res['df_tot_att']:.1f}", f"{res['brk_tot_att']:.1f}", f"{res['brk_tot_att']:.1f}"]
+        "Mercato / Metrica": ["Ace Attesi", "Doppi Falli Attesi", "Break Subiti Attesi", "Break Effettuati Attesi", "Palle Break Affrontate Attese"],
+        g1: [f"{res['ace1_att']:.1f}", f"{res['df1_att']:.1f}", f"{res['brk1_sub_att']:.1f}", f"{res['brk2_sub_att']:.1f}", f"{res['bp1_aff_att']:.1f}"],
+        g2: [f"{res['ace2_att']:.1f}", f"{res['df2_att']:.1f}", f"{res['brk2_sub_att']:.1f}", f"{res['brk1_sub_att']:.1f}", f"{res['bp2_aff_att']:.1f}"],
+        "Totale Match Atteso": [f"{res['ace_tot_att']:.1f}", f"{res['df_tot_att']:.1f}", f"{res['brk_tot_att']:.1f}", f"{res['brk_tot_att']:.1f}", f"{res['bp_tot_att']:.1f} (Linea {res['soglia_bp_tot']:.1f}: Ov {res['p_over_bp_tot']:.0f}% / Un {res['p_under_bp_tot']:.0f}%)"]
     })
     st.dataframe(df_serv_box, hide_index=True, use_container_width=True)
+
+    ext_c = res.get('extra_1s_combo') or {}
+    if ext_c:
+        st.subheader("🧩 1° Set Game & Combo Esito + Game")
+        df_ext = pd.DataFrame({
+            "Mercato Extra": [
+                f"1° Set Game (Linea {ext_c['soglia_s1_game']:.1f} · Attesi {ext_c['s1_game_att']:.1f})",
+                f"Combo Esito + Under {ext_c['soglia_combo_game']:.1f} Game",
+                f"Combo Esito + Over {ext_c['soglia_combo_game']:.1f} Game"
+            ],
+            g1: [
+                f"Over {ext_c['p_over_s1_game']:.0f}% / Under {ext_c['p_under_s1_game']:.0f}%",
+                f"{g1} + Under: {ext_c['p_g1_un_combo']:.1f}% (@{100.0/max(1.0, ext_c['p_g1_un_combo']):.2f})",
+                f"{g1} + Over: {ext_c['p_g1_ov_combo']:.1f}% (@{100.0/max(1.0, ext_c['p_g1_ov_combo']):.2f})"
+            ],
+            g2: [
+                f"Over {ext_c['p_over_s1_game']:.0f}% / Under {ext_c['p_under_s1_game']:.0f}%",
+                f"{g2} + Under: {ext_c['p_g2_un_combo']:.1f}% (@{100.0/max(1.0, ext_c['p_g2_un_combo']):.2f})",
+                f"{g2} + Over: {ext_c['p_g2_ov_combo']:.1f}% (@{100.0/max(1.0, ext_c['p_g2_ov_combo']):.2f})"
+            ]
+        })
+        st.dataframe(df_ext, hide_index=True, use_container_width=True)
 
     st.subheader("🎯 Over / Under Game Singoli Giocatori")
     df_gm_sing = pd.DataFrame({
