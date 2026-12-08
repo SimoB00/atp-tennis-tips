@@ -613,6 +613,26 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     elif min_match_sfida < 10:
         fattore_campione = 0.84
 
+    # Include anche giocate ad alta probabilità su set / game / break / tie-break / risultato secco
+    p3_alta_prob = max(0.0, min(95.0, 100.0 - float(prob_3_set)))
+    if al_meglio_di == 3:
+        candidati_singola.append(("Set Totali", f"Match in 2 Set (No 3° Set)", p3_alta_prob))
+        p1_20_val = float(p1_pct) * (1.0 - float(p3_frac) * 0.85)
+        p2_20_val = float(p2_pct) * (1.0 - float(p3_frac) * 0.85)
+        if p1_20_val >= 65.0:
+            candidati_singola.append(("Risultato Esatto", f"2-0 {g1}", p1_20_val))
+        if p2_20_val >= 65.0:
+            candidati_singola.append(("Risultato Esatto", f"2-0 {g2}", p2_20_val))
+
+    p_no_tb = max(40.0, min(92.0, 100.0 - float(prob_tb_match)))
+    if p_no_tb >= 68.0:
+        candidati_singola.append(("Tie-Break", f"No Tie-Break Match", p_no_tb))
+
+    candidati_singola.append(("Game Servizio", f"{g1} Over {gm_g1['soglia_srv']:.1f} Game Servizio (attesi {gm_g1['game_srv_att']:.1f})", gm_g1['p_over_srv']))
+    candidati_singola.append(("Game Servizio", f"{g1} Under {gm_g1['soglia_srv']:.1f} Game Servizio (attesi {gm_g1['game_srv_att']:.1f})", gm_g1['p_under_srv']))
+    candidati_singola.append(("Game Servizio", f"{g2} Over {gm_g2['soglia_srv']:.1f} Game Servizio (attesi {gm_g2['game_srv_att']:.1f})", gm_g2['p_over_srv']))
+    candidati_singola.append(("Game Servizio", f"{g2} Under {gm_g2['soglia_srv']:.1f} Game Servizio (attesi {gm_g2['game_srv_att']:.1f})", gm_g2['p_under_srv']))
+
     candidati_pesati = []
     for merc, lbl, pr in candidati_singola:
         pr_cauta = float(pr) * fattore_campione
@@ -627,19 +647,32 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
             peso_merc = 0.85
         candidati_pesati.append((merc, lbl, pr_cauta, pr_cauta * peso_merc))
 
-    candidati_pesati.sort(key=lambda x: x[3], reverse=True)
-    miglior_singola = None
-    alternativa_singola = None
-    if candidati_pesati and candidati_pesati[0][2] >= 58.0:
-        miglior_singola = (candidati_pesati[0][0], candidati_pesati[0][1], candidati_pesati[0][2])
-        for alt in candidati_pesati[1:]:
-            if alt[0] != miglior_singola[0] and alt[2] >= 58.0 and (miglior_singola[2] - alt[2]) <= 1.5:
-                alternativa_singola = (alt[0], alt[1], alt[2])
+    candidati_pesati.sort(key=lambda x: x[2], reverse=True)
+    # Seleziona le giocate con probabilità realmente alta (>= 68%), o in alternativa le migliori >= 60% su mercati distinti
+    giocate_alta_prob = []
+    mercati_usati = set()
+    for merc, lbl, pr_cauta, _ in candidati_pesati:
+        if pr_cauta >= 68.0 and merc not in mercati_usati:
+            giocate_alta_prob.append((merc, lbl, pr_cauta))
+            mercati_usati.add(merc)
+        if len(giocate_alta_prob) >= 6:
+            break
+
+    if not giocate_alta_prob:
+        for merc, lbl, pr_cauta, _ in sorted(candidati_pesati, key=lambda x: x[3], reverse=True):
+            if pr_cauta >= 60.0 and merc not in mercati_usati:
+                giocate_alta_prob.append((merc, lbl, pr_cauta))
+                mercati_usati.add(merc)
+            if len(giocate_alta_prob) >= 4:
                 break
+
+    miglior_singola = giocate_alta_prob[0] if giocate_alta_prob else None
+    alternativa_singola = giocate_alta_prob[1] if len(giocate_alta_prob) > 1 else None
 
     return {
         **st_serv,
         'miglior_singola': miglior_singola,
+        'giocate_alta_prob': giocate_alta_prob,
         'alternativa_singola': alternativa_singola,
         'hold1': hold1 * 100.0, 'hold2': hold2 * 100.0,
         'brk_ret1': brk_ret1 * 100.0, 'brk_ret2': brk_ret2 * 100.0,
@@ -1420,32 +1453,29 @@ with tab_confronto:
     html_tips = "".join([f'<span class="tip-badge">✅ {t}</span>' for t in res['tips']])
     st.markdown(html_tips, unsafe_allow_html=True)
 
-    st.subheader("💎 Quota in Singola ad Alta Probabilità")
-    ms = res.get('miglior_singola')
-    if ms:
-        merc_s, label_s, prob_s = ms
-        quota_equa_s = 100.0 / max(1.0, prob_s)
+    st.subheader("💎 Giocate ad Alta Probabilità")
+    lista_alte = res.get('giocate_alta_prob') or []
+    if lista_alte:
         stato_camp_txt = (
             f"Campione ridotto ({g1}: {res['n_match_1']} match, {g2}: {res['n_match_2']} match — prob. ridimensionata per cautela)"
             if res.get('basso_campione')
             else f"Campione storico solido ({g1}: {res['n_match_1']} match, {g2}: {res['n_match_2']} match)"
         )
-        alt_s = res.get('alternativa_singola')
-        alt_html = ""
-        if alt_s:
-            alt_html = f'<div style="color:#94A3B8;font-size:0.84rem;margin-top:8px;">Alternativa quasi alla pari su altro mercato: <b>{alt_s[1]}</b> ({alt_s[2]:.1f}% · quota equa @{100.0/max(1.0, alt_s[2]):.2f})</div>'
+        badges_html = "".join([
+            f'<span class="singola-leg">🎯 [{merc_i}] {label_i} — <b>{prob_i:.1f}%</b> <span style="color:#94A3B8;">(@{100.0/max(1.0, prob_i):.2f})</span></span>'
+            for merc_i, label_i, prob_i in lista_alte
+        ])
         st.markdown(
             f'<div class="singola-box">'
-            f'<div style="color:#E2E8F0;font-size:0.95rem;margin-bottom:8px;">Giocata singola più solida del match (Mercato: <b style="color:#38BDF8;">{merc_s}</b> · Quota equa modello: <b style="color:#38BDF8;">@{quota_equa_s:.2f}</b> · <i>{stato_camp_txt}</i>)</div>'
-            f'<span class="singola-leg">🎯 {label_s} — <b>{prob_s:.1f}%</b></span>'
-            f'{alt_html}'
+            f'<div style="color:#E2E8F0;font-size:0.95rem;margin-bottom:8px;">Selezione dei mercati con probabilità più elevata per il match · <i>{stato_camp_txt}</i></div>'
+            f'{badges_html}'
             f'</div>',
             unsafe_allow_html=True
         )
     else:
         st.info(
-            f"Nessuna singola sopra soglia di affidabilità per questo match (campione storico: {g1} {res['n_match_1']} match, {g2} {res['n_match_2']} match). "
-            "Con pochi dati storici il modello evita di proporre una singola ad alta probabilità."
+            f"Nessuna giocata sopra soglia di alta probabilità per questo match (campione storico: {g1} {res['n_match_1']} match, {g2} {res['n_match_2']} match). "
+            "Con pochi dati storici il modello evita di proporre giocate ad alta probabilità."
         )
 
     st.divider()
