@@ -1132,16 +1132,18 @@ def _deduci_contesto_torneo(nome_torneo, superficie_default='Hard'):
     elif any(k in t for k in ['australian open', 'us open', 'indian wells', 'miami', 'cincinnati', 'toronto', 'montreal', 'shanghai', 'paris masters', 'rolex paris', 'beijing', 'tokyo', 'vienna', 'basel', 'dubai', 'doha', 'brisbane', 'adelaide', 'auckland', 'hong kong', 'united cup', 'atp finals', 'nitto atp finals', 'acapulco', 'los cabos', 'dallas', 'delray', 'winston-salem', 'metz', 'montpellier', 'marseille', 'rotterdam', 'antwerp', 'stockholm', 'almaty', 'chengdu', 'hangzhou', 'zhuhai']):
         sup = 'Hard'
 
-    bo = 5 if (any(k in t for k in ['australian open', 'roland garros', 'french open', 'wimbledon', 'us open']) or ('next gen' in t)) else 3
+    is_ng_t = ('next gen' in t)
+    is_slam_t = any(k in t for k in ['australian open', 'roland garros', 'french open', 'wimbledon', 'us open'])
+    bo = 5 if (is_slam_t or is_ng_t) else 3
 
-    if bo == 5:
-        cat = 'Grand Slam'
-        peso_cat = 1.12
-        k_mult = 1.15
-    elif 'next gen' in t:
+    if is_ng_t:
         cat = 'Next Gen ATP Finals'
         peso_cat = 1.00
         k_mult = 0.95
+    elif is_slam_t or bo == 5:
+        cat = 'Grand Slam'
+        peso_cat = 1.12
+        k_mult = 1.15
     elif any(k in t for k in ['atp finals', 'nitto atp finals']):
         cat = 'ATP Finals'
         peso_cat = 1.10
