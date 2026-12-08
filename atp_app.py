@@ -36,6 +36,26 @@ st.markdown("""
         display: inline-block;
         margin: 4px;
     }
+    .singola-box {
+        background: linear-gradient(135deg, #162238 0%, #1E293B 100%);
+        border: 1px solid #38BDF8;
+        border-left: 5px solid #38BDF8;
+        border-radius: 10px;
+        padding: 14px 18px;
+        margin-top: 8px;
+        margin-bottom: 12px;
+    }
+    .singola-leg {
+        background-color: #0F172A;
+        color: #7DD3FC;
+        padding: 6px 12px;
+        border-radius: 6px;
+        border: 1px solid #0284C7;
+        display: inline-block;
+        margin: 4px 6px 4px 0;
+        font-weight: 600;
+        font-size: 0.95rem;
+    }
 </style>
 """, unsafe_allow_html=True)
 
@@ -386,8 +406,37 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     hold1, brk_ret1, _ = _calcola_hold_e_break_pct(df_all, g1, superficie)
     hold2, brk_ret2, _ = _calcola_hold_e_break_pct(df_all, g2, superficie)
 
+    # Costruzione singola ad alta probabilità su tutti i principali mercati del match
+    candidati_singola = [
+        ("Vittoria Match", f"Vittoria {g1}", float(p1_pct)),
+        ("Vittoria Match", f"Vittoria {g2}", float(p2_pct)),
+        ("1° Set", f"1° Set {g1}", float(p1_1set_win)),
+        ("1° Set", f"1° Set {g2}", float(p2_1set_win)),
+        ("Handicap Set", f"{g1} Almeno 1 Set (+1.5 Set)", float(p1_1set)),
+        ("Handicap Set", f"{g2} Almeno 1 Set (+1.5 Set)", float(p2_1set)),
+        ("Ace Totali", f"Over {st_serv['soglia_ace_tot']:.1f} Ace (attesi {st_serv['ace_tot_att']:.1f})", float(st_serv['p_over_ace_tot'])),
+        ("Ace Totali", f"Under {st_serv['soglia_ace_under']:.1f} Ace (attesi {st_serv['ace_tot_att']:.1f})", float(st_serv['p_under_ace_tot'])),
+        ("Doppi Falli", f"Over {st_serv['soglia_df_tot']:.1f} Doppi Falli (attesi {st_serv['df_tot_att']:.1f})", float(st_serv['p_over_df_tot'])),
+        ("Doppi Falli", f"Under {st_serv['soglia_df_under']:.1f} Doppi Falli (attesi {st_serv['df_tot_att']:.1f})", float(st_serv['p_under_df_tot'])),
+        ("Break Totali", f"Over {st_serv['soglia_brk_tot']:.1f} Break (attesi {st_serv['brk_tot_att']:.1f})", float(st_serv['p_over_brk_tot'])),
+        ("Break Totali", f"Under {st_serv['soglia_brk_under']:.1f} Break (attesi {st_serv['brk_tot_att']:.1f})", float(st_serv['p_under_brk_tot'])),
+        ("Break Giocatore", f"{g1} Over {st_serv['soglia_brk_g1']:.1f} Break (attesi {st_serv['brk2_sub_att']:.1f})", float(st_serv['p_over_brk_g1'])),
+        ("Break Giocatore", f"{g2} Over {st_serv['soglia_brk_g2']:.1f} Break (attesi {st_serv['brk1_sub_att']:.1f})", float(st_serv['p_over_brk_g2'])),
+    ]
+    if al_meglio_di == 3:
+        soglia_ov_g = np.floor(game_attesi_match - 0.8) + 0.5
+        soglia_un_g = np.floor(game_attesi_match + 0.8) + 0.5
+        p_ov_gm = _prob_over_discreto(game_attesi_match, soglia_ov_g, dispersione=1.6)
+        p_un_gm = _prob_under_discreto(game_attesi_match, soglia_un_g, dispersione=1.6)
+        candidati_singola.append(("Game Totali", f"Over {soglia_ov_g:.1f} Game (attesi {game_attesi_match:.1f})", float(p_ov_gm)))
+        candidati_singola.append(("Game Totali", f"Under {soglia_un_g:.1f} Game (attesi {game_attesi_match:.1f})", float(p_un_gm)))
+
+    candidati_ordinati = sorted(candidati_singola, key=lambda x: x[2], reverse=True)
+    miglior_singola = candidati_ordinati[0] if candidati_ordinati else None
+
     return {
         **st_serv,
+        'miglior_singola': miglior_singola,
         'hold1': hold1 * 100.0, 'hold2': hold2 * 100.0,
         'brk_ret1': brk_ret1 * 100.0, 'brk_ret2': brk_ret2 * 100.0,
         'p1': p1 * 100.0,
@@ -687,6 +736,10 @@ def _deduci_contesto_torneo(nome_torneo, superficie_default='Hard'):
         cat = 'Grand Slam'
         peso_cat = 1.12
         k_mult = 1.15
+    elif 'next gen' in t:
+        cat = 'Next Gen ATP Finals'
+        peso_cat = 1.00
+        k_mult = 0.95
     elif any(k in t for k in ['atp finals', 'nitto atp finals']):
         cat = 'ATP Finals'
         peso_cat = 1.10
@@ -860,6 +913,7 @@ with tab_prossime:
                 "Prob 1": f"{res_p['p1']:.1f}%",
                 "Prob 2": f"{res_p['p2']:.1f}%",
                 "Quota Equa": f"{res_p['quota_equa_1']:.2f} - {res_p['quota_equa_2']:.2f}",
+                "Singola Top": f"{res_p['miglior_singola'][1]} ({res_p['miglior_singola'][2]:.0f}% | @{100.0/max(1.0, res_p['miglior_singola'][2]):.2f})" if res_p.get('miglior_singola') else "-",
                 "Tip": " | ".join(res_p['tips'])
             })
         st.dataframe(pd.DataFrame(righe_p), hide_index=True, use_container_width=True)
@@ -901,7 +955,7 @@ with tab_confronto:
 
     lista_sup = ["Hard", "Clay", "Grass"]
     lista_fmt = ["Best of 3", "Best of 5"]
-    lista_cat = ["ATP 250 / Tour", "United Cup", "ATP 500", "Masters 1000", "ATP Finals", "Grand Slam"]
+    lista_cat = ["ATP 250 / Tour", "Next Gen ATP Finals", "United Cup", "ATP 500", "Masters 1000", "ATP Finals", "Grand Slam"]
     if def_cat not in lista_cat:
         def_cat = "ATP 250 / Tour"
 
@@ -934,6 +988,7 @@ with tab_confronto:
         "Masters 1000": 1.06,
         "ATP 500": 1.03,
         "United Cup": 1.00,
+        "Next Gen ATP Finals": 1.00,
         "ATP 250 / Tour": 1.00
     }
     peso_cat_sel = peso_cat_map.get(cat_torneo_sel, 1.00)
@@ -963,6 +1018,19 @@ with tab_confronto:
     st.subheader("🎯 Tip Suggeriti dal Modello")
     html_tips = "".join([f'<span class="tip-badge">✅ {t}</span>' for t in res['tips']])
     st.markdown(html_tips, unsafe_allow_html=True)
+
+    st.subheader("💎 Quota in Singola ad Alta Probabilità")
+    ms = res.get('miglior_singola')
+    if ms:
+        merc_s, label_s, prob_s = ms
+        quota_equa_s = 100.0 / max(1.0, prob_s)
+        st.markdown(
+            f'<div class="singola-box">'
+            f'<div style="color:#E2E8F0;font-size:0.95rem;margin-bottom:8px;">Giocata singola più solida del match (Mercato: <b style="color:#38BDF8;">{merc_s}</b> · Quota equa modello: <b style="color:#38BDF8;">@{quota_equa_s:.2f}</b>)</div>'
+            f'<span class="singola-leg">🎯 {label_s} — <b>{prob_s:.1f}%</b></span>'
+            f'</div>',
+            unsafe_allow_html=True
+        )
 
     st.divider()
 
