@@ -925,61 +925,67 @@ with tab_confronto:
     giocatori_live = [m['G1'] for m in prossimi_atp] + [m['G2'] for m in prossimi_atp]
     lista_giocatori_completa = list(dict.fromkeys(lista_giocatori + giocatori_live))
 
-    # Selettore rapido dalle partite in programma / live (come nella Serie A)
+    lista_sup = ["Hard", "Clay", "Grass"]
+    lista_fmt = ["Best of 3", "Best of 5"]
+    lista_cat = ["ATP 250 / Tour", "Next Gen ATP Finals", "United Cup", "ATP 500", "Masters 1000", "ATP Finals", "Grand Slam"]
+
+    def_man_g1 = "Alcaraz C." if "Alcaraz C." in lista_giocatori_completa else lista_giocatori_completa[0]
+    def_man_g2 = "Sinner J." if "Sinner J." in lista_giocatori_completa else (lista_giocatori_completa[1] if len(lista_giocatori_completa) > 1 else lista_giocatori_completa[0])
+
+    def _applica_match_selezionato(opzioni_list, match_list):
+        scelta = st.session_state.get("_atp_scelta_rapida", "— Selezione manuale —")
+        if scelta != "— Selezione manuale —" and scelta in opzioni_list:
+            m_obj = match_list[opzioni_list.index(scelta) - 1]
+            sup_c, bo_c, cat_c, _, _ = _deduci_contesto_torneo(m_obj.get('Torneo', ''), m_obj.get('Superficie', 'Hard'))
+            st.session_state["_atp_g1"] = m_obj['G1']
+            st.session_state["_atp_g2"] = m_obj['G2']
+            st.session_state["_atp_sup"] = sup_c if sup_c in lista_sup else "Hard"
+            st.session_state["_atp_fmt"] = "Best of 5" if bo_c == 5 else "Best of 3"
+            st.session_state["_atp_cat"] = cat_c if cat_c in lista_cat else "ATP 250 / Tour"
+        else:
+            st.session_state["_atp_g1"] = def_man_g1
+            st.session_state["_atp_g2"] = def_man_g2
+            st.session_state["_atp_sup"] = "Hard"
+            st.session_state["_atp_fmt"] = "Best of 3"
+            st.session_state["_atp_cat"] = "ATP 250 / Tour"
+
     match_sel = None
+    scelta_rapida = "— Selezione manuale —"
     if prossimi_atp:
         opzioni_match = ["— Selezione manuale —"] + [
             f"{m['Stato']} | {m['Data']} {m['Ora']} · {m['G1']} vs {m['G2']} ({m['Torneo']})"
             for m in prossimi_atp
         ]
+        if "_atp_scelta_rapida" not in st.session_state or st.session_state["_atp_scelta_rapida"] not in opzioni_match:
+            st.session_state["_atp_scelta_rapida"] = opzioni_match[0]
+
         scelta_rapida = st.selectbox(
             "⚡ Carica rapidamente una partita in programma / live",
             opzioni_match,
-            index=0
+            key="_atp_scelta_rapida",
+            on_change=_applica_match_selezionato,
+            args=(opzioni_match, prossimi_atp)
         )
         if scelta_rapida != "— Selezione manuale —":
             match_sel = prossimi_atp[opzioni_match.index(scelta_rapida) - 1]
 
-    lista_sup = ["Hard", "Clay", "Grass"]
-    lista_fmt = ["Best of 3", "Best of 5"]
-    lista_cat = ["ATP 250 / Tour", "Next Gen ATP Finals", "United Cup", "ATP 500", "Masters 1000", "ATP Finals", "Grand Slam"]
+    if "_atp_g1" not in st.session_state or st.session_state["_atp_g1"] not in lista_giocatori_completa:
+        st.session_state["_atp_g1"] = match_sel['G1'] if match_sel else def_man_g1
+    if "_atp_g2" not in st.session_state or st.session_state["_atp_g2"] not in lista_giocatori_completa:
+        st.session_state["_atp_g2"] = match_sel['G2'] if match_sel else def_man_g2
+    if "_atp_sup" not in st.session_state or st.session_state["_atp_sup"] not in lista_sup:
+        st.session_state["_atp_sup"] = "Hard"
+    if "_atp_fmt" not in st.session_state or st.session_state["_atp_fmt"] not in lista_fmt:
+        st.session_state["_atp_fmt"] = "Best of 3"
+    if "_atp_cat" not in st.session_state or st.session_state["_atp_cat"] not in lista_cat:
+        st.session_state["_atp_cat"] = "ATP 250 / Tour"
 
-    if match_sel:
-        def_g1 = match_sel['G1']
-        def_g2 = match_sel['G2']
-        def_sup = match_sel.get('Superficie', 'Hard')
-        def_fmt = "Best of 5" if int(match_sel.get('Best_Of', 3)) == 5 else "Best of 3"
-        def_cat = match_sel.get('Categoria', 'ATP 250 / Tour')
-    else:
-        def_g1 = "Alcaraz C." if "Alcaraz C." in lista_giocatori_completa else lista_giocatori_completa[0]
-        def_g2 = "Sinner J." if "Sinner J." in lista_giocatori_completa else (lista_giocatori_completa[1] if len(lista_giocatori_completa) > 1 else lista_giocatori_completa[0])
-        def_sup = "Hard"
-        def_fmt = "Best of 3"
-        def_cat = "ATP 250 / Tour"
-
-    if def_cat not in lista_cat:
-        def_cat = "ATP 250 / Tour"
-
-    # Sincronizza i valori in session_state quando cambia la partita rapida selezionata
-    match_key_corrente = scelta_rapida if prossimi_atp else "manuale"
-    if st.session_state.get("_atp_last_match_sel") != match_key_corrente:
-        st.session_state["_atp_last_match_sel"] = match_key_corrente
-        st.session_state["_atp_g1"] = def_g1
-        st.session_state["_atp_g2"] = def_g2
-        st.session_state["_atp_sup"] = def_sup
-        st.session_state["_atp_fmt"] = def_fmt
-        st.session_state["_atp_cat"] = def_cat
-
-    if st.session_state.get("_atp_g1") not in lista_giocatori_completa:
-        st.session_state["_atp_g1"] = def_g1
-    if st.session_state.get("_atp_g2") not in lista_giocatori_completa:
-        st.session_state["_atp_g2"] = def_g2
-    if st.session_state.get("_atp_sup") not in lista_sup:
-        st.session_state["_atp_sup"] = def_sup
-    if st.session_state.get("_atp_fmt") not in lista_fmt:
-        st.session_state["_atp_fmt"] = def_fmt
-    if st.session_state.get("_atp_cat") not in lista_cat:
-        st.session_state["_atp_cat"] = def_cat
+    # Se l'utente aveva già selezionato il match prima di questo aggiornamento (cache vecchia), riallinea una volta
+    if match_sel and st.session_state.get("_atp_sync_v2") != scelta_rapida:
+        st.session_state["_atp_sync_v2"] = scelta_rapida
+        _, _, cat_sync, _, _ = _deduci_contesto_torneo(match_sel.get('Torneo', ''), match_sel.get('Superficie', 'Hard'))
+        if cat_sync in lista_cat:
+            st.session_state["_atp_cat"] = cat_sync
 
     col_c1, col_c2, col_c3, col_c4, col_c5 = st.columns([1.9, 1.9, 1.1, 1.1, 1.4])
     with col_c1:
