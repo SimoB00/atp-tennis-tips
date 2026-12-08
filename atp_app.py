@@ -432,40 +432,45 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     tips = []
     p1_pct = p1 * 100.0
     p2_pct = p2 * 100.0
-
     p3_frac = prob_3_set / 100.0
+
+    # 1. Mercato principale Match / Set (evita duplicazioni ridondanti sullo stesso esito)
+    has_match_tip = False
     if p1_pct >= soglia_tip_eff:
+        has_match_tip = True
         tips.append(f"Vittoria {g1} ({p1_pct:.1f}%)")
         if al_meglio_di == 3:
             p1_2_0 = p1_pct * (1.0 - p3_frac * 0.85)
             p1_2_1 = max(0.0, p1_pct - p1_2_0)
-            if p1_pct >= 74.0 and p1_2_0 >= 58.0:
+            if p1_pct >= 75.0 and p1_2_0 >= 60.0:
                 tips.append(f"2-0 Secco {g1} (~{p1_2_0:.0f}% vs 2-1 ~{p1_2_1:.0f}%)")
-            elif p1_2_1 >= 22.0:
+            elif p1_2_1 >= 24.0:
                 tips.append(f"Vittoria {g1} — possibile 2-1 (~{p1_2_1:.0f}%)")
     elif p2_pct >= soglia_tip_eff:
+        has_match_tip = True
         tips.append(f"Vittoria {g2} ({p2_pct:.1f}%)")
         if al_meglio_di == 3:
             p2_2_0 = p2_pct * (1.0 - p3_frac * 0.85)
             p2_2_1 = max(0.0, p2_pct - p2_2_0)
-            if p2_pct >= 74.0 and p2_2_0 >= 58.0:
+            if p2_pct >= 75.0 and p2_2_0 >= 60.0:
                 tips.append(f"2-0 Secco {g2} (~{p2_2_0:.0f}% vs 2-1 ~{p2_2_1:.0f}%)")
-            elif p2_2_1 >= 22.0:
+            elif p2_2_1 >= 24.0:
                 tips.append(f"Vittoria {g2} — possibile 2-1 (~{p2_2_1:.0f}%)")
     else:
-        if al_meglio_di == 3:
+        if al_meglio_di == 3 and prob_3_set >= 36.0:
             tips.append(f"Sfida aperta — Prob. 3° Set {prob_3_set:.0f}% (Quota equa ~{100.0/prob_3_set:.2f})")
-        else:
+        elif al_meglio_di == 5 and diff_elo <= 90.0:
             tips.append(f"Match equilibrato al meglio dei 5 set (Gap Elo {diff_elo:.0f} pt)")
 
+    # 2. 1° Set o Almeno 1 Set (solo se non già coperto da vittoria netta o se aggiunge informazione distinta)
     forma_diff_1s = ((forma1_sup - forma2_sup) * 0.14) if (n1_sup >= 3 and n2_sup >= 3) else 0.0
     p1_1set_win = 50.0 + ((p1_pct - 50.0) * 0.86) + forma_diff_1s
     p1_1set_win = max(18.0, min(84.0, p1_1set_win))
     p2_1set_win = 100.0 - p1_1set_win
-    soglia_1set_win = max(62.0, soglia_tip_eff)
-    if p1_1set_win >= soglia_1set_win:
+    soglia_1set_win = max(65.0, soglia_tip_eff)
+    if (not has_match_tip) and p1_1set_win >= soglia_1set_win:
         tips.append(f"1° Set {g1} ({p1_1set_win:.0f}%)")
-    elif p2_1set_win >= soglia_1set_win:
+    elif (not has_match_tip) and p2_1set_win >= soglia_1set_win:
         tips.append(f"1° Set {g2} ({p2_1set_win:.0f}%)")
 
     def stima_1plus_set(p_match_pct, forma_sup_pct, n_sup):
@@ -483,22 +488,23 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     p1_1set = stima_1plus_set(p1_pct, forma1_sup, n1_sup)
     p2_1set = stima_1plus_set(p2_pct, forma2_sup, n2_sup)
 
-    soglia_1set = max(72.0, soglia_tip_eff + 7.0)
+    soglia_1set = max(74.0, soglia_tip_eff + 8.0)
     if p1_pct < soglia_tip_eff and p1_1set >= soglia_1set:
         tips.append(f"{g1} +1.5 Set / Almeno 1 Set ({p1_1set:.0f}%)")
     if p2_pct < soglia_tip_eff and p2_1set >= soglia_1set:
         tips.append(f"{g2} +1.5 Set / Almeno 1 Set ({p2_1set:.0f}%)")
 
+    # 3. Game Totali & Tie-Break
     sbilanciamento = abs(p1_pct - p2_pct) / 100.0
     aggiust_equilibrio = (0.35 - sbilanciamento) * 1.4
     media_set_3 = max(8.5, media_game_set_tot * 0.96)
     game_attesi_match = (media_game_set_tot * 2.0) + (p3_frac * media_set_3) + aggiust_equilibrio
 
     if al_meglio_di == 3:
-        if game_attesi_match >= 23.6:
+        if game_attesi_match >= 23.8:
             soglia_gm = np.floor(game_attesi_match - 0.8) + 0.5
             tips.append(f"Over {soglia_gm:.1f} Game (~{game_attesi_match:.1f} attesi su {superficie})")
-        elif game_attesi_match <= 21.4:
+        elif game_attesi_match <= 21.2:
             soglia_gm = np.floor(game_attesi_match + 0.8) + 0.5
             tips.append(f"Under {soglia_gm:.1f} Game (~{game_attesi_match:.1f} attesi su {superficie})")
 
@@ -506,16 +512,12 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     game_tb_adj = max(-0.045, min(0.085, (media_game_set_tot - 9.6) * 0.04))
     prob_tb_set = max(0.07, min(0.36, 0.179 + sup_tb_bonus + game_tb_adj))
     prob_tb_match = max(12.0, min(60.0, (1.0 - ((1.0 - prob_tb_set) ** (2.0 + p3_frac))) * 100.0))
-    if prob_tb_match >= 38.0:
+    if prob_tb_match >= 41.0:
         tips.append(f"Sì Tie-Break Match ({prob_tb_match:.0f}%)")
 
-    if (forma1_sup - forma2_sup) >= 25.0 and n1_sup >= 5:
-        tips.append(f"Vantaggio forma su {superficie}: {g1} ({forma1_sup:.0f}% vs {forma2_sup:.0f}%)")
-    elif (forma2_sup - forma1_sup) >= 25.0 and n2_sup >= 5:
-        tips.append(f"Vantaggio forma su {superficie}: {g2} ({forma2_sup:.0f}% vs {forma1_sup:.0f}%)")
-
+    # 4. Statistiche Servizio & Break (soglia più selettiva per ridurre la varianza)
     st_serv = calcola_attese_ace_df_break(df_all, g1, g2, superficie, game_attesi_match)
-    soglia_stat_tip = max(52.0, float(soglia_tip_eff) - 11.0)
+    soglia_stat_tip = max(58.0, float(soglia_tip_eff) - 5.0)
 
     if st_serv['p_over_ace_tot'] >= soglia_stat_tip:
         tips.append(f"Over {st_serv['soglia_ace_tot']:.1f} Ace ({st_serv['p_over_ace_tot']:.0f}%, attesi {st_serv['ace_tot_att']:.1f})")
@@ -532,21 +534,23 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
     elif st_serv['p_under_brk_tot'] >= soglia_stat_tip:
         tips.append(f"Under {st_serv['soglia_brk_under']:.1f} Break ({st_serv['p_under_brk_tot']:.0f}%, attesi {st_serv['brk_tot_att']:.1f})")
 
-    if st_serv['p_over_brk_g1'] >= (soglia_stat_tip + 2.0):
+    if st_serv['p_over_brk_g1'] >= (soglia_stat_tip + 3.0):
         tips.append(f"{g1} Over {st_serv['soglia_brk_g1']:.1f} Break ({st_serv['p_over_brk_g1']:.0f}%, attesi {st_serv['brk2_sub_att']:.1f})")
-    if st_serv['p_over_brk_g2'] >= (soglia_stat_tip + 2.0):
+    if st_serv['p_over_brk_g2'] >= (soglia_stat_tip + 3.0):
         tips.append(f"{g2} Over {st_serv['soglia_brk_g2']:.1f} Break ({st_serv['p_over_brk_g2']:.0f}%, attesi {st_serv['brk1_sub_att']:.1f})")
 
-    if quota_g1 > 1.01:
-        prob_imp_1 = (1.0 / quota_g1) * 0.96
-        if (p1 - prob_imp_1) >= 0.06:
-            edge1 = ((p1 / (1.0 / quota_g1)) - 1.0) * 100.0
-            tips.append(f"Value Bet {g1} @ {quota_g1:.2f} (+{edge1:.1f}% edge)")
-    if quota_g2 > 1.01:
-        prob_imp_2 = (1.0 / quota_g2) * 0.96
-        if (p2 - prob_imp_2) >= 0.06:
-            edge2 = ((p2 / (1.0 / quota_g2)) - 1.0) * 100.0
-            tips.append(f"Value Bet {g2} @ {quota_g2:.2f} (+{edge2:.1f}% edge)")
+    # 5. Value Bet (solo con campione storico affidabile)
+    if min_match_sfida >= 10:
+        if quota_g1 > 1.01:
+            prob_imp_1 = (1.0 / quota_g1) * 0.96
+            if (p1 - prob_imp_1) >= 0.06:
+                edge1 = ((p1 / (1.0 / quota_g1)) - 1.0) * 100.0
+                tips.append(f"Value Bet {g1} @ {quota_g1:.2f} (+{edge1:.1f}% edge)")
+        if quota_g2 > 1.01:
+            prob_imp_2 = (1.0 / quota_g2) * 0.96
+            if (p2 - prob_imp_2) >= 0.06:
+                edge2 = ((p2 / (1.0 / quota_g2)) - 1.0) * 100.0
+                tips.append(f"Value Bet {g2} @ {quota_g2:.2f} (+{edge2:.1f}% edge)")
 
     hold1, brk_ret1, _ = _calcola_hold_e_break_pct(df_all, g1, superficie)
     hold2, brk_ret2, _ = _calcola_hold_e_break_pct(df_all, g2, superficie)
@@ -575,7 +579,6 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
         candidati_singola.append(("Game Totali", f"Over {soglia_ov_g:.1f} Game (attesi {game_attesi_match:.1f})", float(p_ov_gm)))
         candidati_singola.append(("Game Totali", f"Under {soglia_un_g:.1f} Game (attesi {game_attesi_match:.1f})", float(p_un_gm)))
 
-    min_match_sfida = min(n_m1, n_m2)
     fattore_campione = 1.0
     if min_match_sfida < 6:
         fattore_campione = 0.72
@@ -590,18 +593,26 @@ def analizza_sfida_atp(df_all, elo_gen, elo_sup, g1, g2, superficie='Hard', al_m
             peso_merc = 0.90
         elif merc == "1° Set":
             peso_merc = 0.95
+        elif merc in ("Ace Totali", "Doppi Falli"):
+            peso_merc = 0.92
         elif pr_cauta < 52.0:
             peso_merc = 0.85
         candidati_pesati.append((merc, lbl, pr_cauta, pr_cauta * peso_merc))
 
     candidati_pesati.sort(key=lambda x: x[3], reverse=True)
     miglior_singola = None
-    if candidati_pesati and candidati_pesati[0][2] >= 55.0:
+    alternativa_singola = None
+    if candidati_pesati and candidati_pesati[0][2] >= 58.0:
         miglior_singola = (candidati_pesati[0][0], candidati_pesati[0][1], candidati_pesati[0][2])
+        for alt in candidati_pesati[1:]:
+            if alt[0] != miglior_singola[0] and alt[2] >= 58.0 and (miglior_singola[2] - alt[2]) <= 1.5:
+                alternativa_singola = (alt[0], alt[1], alt[2])
+                break
 
     return {
         **st_serv,
         'miglior_singola': miglior_singola,
+        'alternativa_singola': alternativa_singola,
         'hold1': hold1 * 100.0, 'hold2': hold2 * 100.0,
         'brk_ret1': brk_ret1 * 100.0, 'brk_ret2': brk_ret2 * 100.0,
         'p1': p1 * 100.0,
@@ -1245,10 +1256,15 @@ with tab_confronto:
             if res.get('basso_campione')
             else f"Campione storico solido ({g1}: {res['n_match_1']} match, {g2}: {res['n_match_2']} match)"
         )
+        alt_s = res.get('alternativa_singola')
+        alt_html = ""
+        if alt_s:
+            alt_html = f'<div style="color:#94A3B8;font-size:0.84rem;margin-top:8px;">Alternativa quasi alla pari su altro mercato: <b>{alt_s[1]}</b> ({alt_s[2]:.1f}% · quota equa @{100.0/max(1.0, alt_s[2]):.2f})</div>'
         st.markdown(
             f'<div class="singola-box">'
             f'<div style="color:#E2E8F0;font-size:0.95rem;margin-bottom:8px;">Giocata singola più solida del match (Mercato: <b style="color:#38BDF8;">{merc_s}</b> · Quota equa modello: <b style="color:#38BDF8;">@{quota_equa_s:.2f}</b> · <i>{stato_camp_txt}</i>)</div>'
             f'<span class="singola-leg">🎯 {label_s} — <b>{prob_s:.1f}%</b></span>'
+            f'{alt_html}'
             f'</div>',
             unsafe_allow_html=True
         )
