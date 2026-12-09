@@ -1453,61 +1453,235 @@ def _normalizza_nome_espn_atp(nome_completo, nomi_db=None):
         return cand_1
     return normalizza_nome_giocatore(s, nomi_db)
 
-@st.cache_data(ttl=1800)
+def _estrai_punteggio_espn(comp, bo_default=3):
+    """Estrae punteggio set per set, vincitore/sconfitto e stato effettivo da una competizione ESPN."""
+    competitors = comp.get('competitors', [])
+    if len(competitors) < 2:
+        return None
+    c1, c2 = competitors[0], competitors[1]
+    ls1 = c1.get('linescores', []) or []
+    ls2 = c2.get('linescores', []) or []
+    n_sets = max(len(ls1), len(ls2))
+
+    sets_v, sets_s = [], []
+    set_pairs = []
+    w1_sets, w2_sets = 0, 0
+    for idx in range(n_sets):
+        v1 = ls1[idx].get('value') if idx < len(ls1) else None
+        v2 = ls2[idx].get('value') if idx < len(ls2) else None
+        if v1 is not None and v2 is not None:
+            try:
+                g1_i = int(float(v1))
+                g2_i = int(float(v2))
+                set_pairs.append((g1_i, g2_i))
+                if g1_i > g2_i:
+                    w1_sets += 1
+                elif g2_i > g1_i:
+                    w2_sets += 1
+            except Exception:
+                pass
+
+    status_obj = comp.get('status', {}) or {}
+    status_type = status_obj.get('type', {}) or {}
+    status_state = str(status_type.get('state', '')).lower()
+    status_detail = str(status_type.get('shortDetail') or status_type.get('detail') or '').strip()
+    completed_flag = bool(status_type.get('completed', False))
+
+    # Rileva conclusione anche se ESPN ritarda il passaggio da 'in' a 'post'
+    sets_to_win = 3 if int(bo_default) == 5 else 2
+    if completed_flag or status_state == 'post' or w1_sets >= sets_to_win or w2_sets >= sets_to_win:
+        stato_eff = 'post'
+    elif status_state == 'in' or len(set_pairs) > 0:
+        stato_eff = 'in'
+    else:
+        stato_eff = 'pre'
+
+    w1_flag = bool(c1.get('winner', False))
+    w2_flag = bool(c2.get('winner', False))
+    if stato_eff == 'post':
+        if not w1_flag and not w2_flag:
+            if w1_sets > w2_sets:
+                w1_flag = True
+            elif w2_sets > w1_sets:
+                w2_flag = True
+
+    score_str = " ".join([f"{a}-{b}" for a, b in set_pairs]) if set_pairs else "-"
+    return {
+        'stato_eff': stato_eff,
+        'status_detail': status_detail,
+        'score_str': score_str,
+        'set_pairs': set_pairs,
+        'w1_flag': w1_flag,
+        'w2_flag': w2_flag,
+    }
+
+@st.cache_data(ttl=120)
 def scarica_prossimi_match_atp(nomi_db_tuple=None):
-    """Scarica eventuali match ATP in programma o live dal tabellone ESPN."""
+    """Scarica match ATP in programma, live e conclusi di oggi/ieri dal tabellone ESPN."""
     nomi_db = set(nomi_db_tuple) if nomi_db_tuple else None
     partite = []
-    try:
-        req = urllib.request.Request(
-            "https://site.api.espn.com/apis/site/v2/sports/tennis/atp/scoreboard",
-            headers={'User-Agent': 'Mozilla/5.0'}
-        )
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            data = json.loads(resp.read().decode('utf-8'))
-        for ev in data.get('events', []):
-            torneo = ev.get('name', 'ATP Tour')
-            for grp in ev.get('groupings', []):
-                for comp in grp.get('competitions', []):
-                    status_state = comp.get('status', {}).get('type', {}).get('state', '')
-                    if status_state in ['pre', 'in']:
+    seen_keys = set()
+    now_utc = datetime.now(timezone.utc)
+    # Interroga oggi e ieri per catturare anche match appena conclusi a cavallo di mezzanotte/fuso
+    date_queries = [
+        "",
+        f"?dates={(now_utc - timedelta(days=1)).strftime('%Y%m%d')}",
+        f"?dates={now_utc.strftime('%Y%m%d')}",
+    ]
+    for q_str in date_queries:
+        try:
+            req = urllib.request.Request(
+                f"https://site.api.espn.com/apis/site/v2/sports/tennis/atp/scoreboard{q_str}",
+                headers={'User-Agent': 'Mozilla/5.0'}
+            )
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = json.loads(resp.read().decode('utf-8'))
+            for ev in data.get('events', []):
+                torneo = ev.get('name', 'ATP Tour')
+                sup_m, bo_m, cat_m, _, _ = _deduci_contesto_torneo(torneo, 'Hard')
+                for grp in ev.get('groupings', []):
+                    for comp in grp.get('competitions', []):
                         competitors = comp.get('competitors', [])
-                        if len(competitors) >= 2:
-                            p1_raw = competitors[0].get('athlete', {}).get('displayName', '')
-                            p2_raw = competitors[1].get('athlete', {}).get('displayName', '')
-                            dt_str = comp.get('date', '')
-                            try:
-                                dt_utc = datetime.fromisoformat(dt_str.replace('Z', '+00:00'))
-                                dt_it = dt_utc + timedelta(hours=1)
-                                data_fmt = dt_it.strftime('%d/%m/%Y')
-                                ora_fmt = dt_it.strftime('%H:%M')
-                            except Exception:
-                                data_fmt, ora_fmt = "", ""
-                            if p1_raw and p2_raw:
-                                sup_m, bo_m, cat_m, _, _ = _deduci_contesto_torneo(torneo, 'Hard')
-                                partite.append({
-                                    'Data': data_fmt,
-                                    'Ora': ora_fmt,
-                                    'Torneo': torneo,
-                                    'Categoria': cat_m,
-                                    'Superficie': sup_m,
-                                    'Best_Of': bo_m,
-                                    'G1_raw': p1_raw,
-                                    'G2_raw': p2_raw,
-                                    'G1': _normalizza_nome_espn_atp(p1_raw, nomi_db),
-                                    'G2': _normalizza_nome_espn_atp(p2_raw, nomi_db),
-                                    'Stato': '🔴 Live' if status_state == 'in' else '⏳ In programma'
-                                })
-    except Exception:
-        pass
+                        if len(competitors) < 2:
+                            continue
+                        p1_raw = competitors[0].get('athlete', {}).get('displayName', '')
+                        p2_raw = competitors[1].get('athlete', {}).get('displayName', '')
+                        if not p1_raw or not p2_raw:
+                            continue
+                        dt_str = comp.get('date', '')
+                        try:
+                            dt_utc = datetime.fromisoformat(dt_str.replace('Z', '+00:00'))
+                            dt_it = dt_utc + timedelta(hours=1)
+                            data_fmt = dt_it.strftime('%d/%m/%Y')
+                            ora_fmt = dt_it.strftime('%H:%M')
+                        except Exception:
+                            dt_it = None
+                            data_fmt, ora_fmt = "", ""
+
+                        g1_norm = _normalizza_nome_espn_atp(p1_raw, nomi_db)
+                        g2_norm = _normalizza_nome_espn_atp(p2_raw, nomi_db)
+                        dedup_k = (data_fmt, torneo, tuple(sorted([g1_norm, g2_norm])))
+                        if dedup_k in seen_keys:
+                            continue
+                        seen_keys.add(dedup_k)
+
+                        parsed_s = _estrai_punteggio_espn(comp, bo_default=bo_m)
+                        if not parsed_s:
+                            continue
+                        st_eff = parsed_s['stato_eff']
+                        if st_eff == 'in':
+                            stato_lbl = f"🔴 Live ({parsed_s['score_str']})" if parsed_s['score_str'] != '-' else "🔴 Live"
+                        elif st_eff == 'post':
+                            stato_lbl = f"✅ Concluso ({parsed_s['score_str']})" if parsed_s['score_str'] != '-' else "✅ Concluso"
+                        else:
+                            stato_lbl = "⏳ In programma"
+
+                        partite.append({
+                            'Data': data_fmt,
+                            'Ora': ora_fmt,
+                            'Data_dt': dt_it,
+                            'Torneo': torneo,
+                            'Categoria': cat_m,
+                            'Superficie': sup_m,
+                            'Best_Of': bo_m,
+                            'G1_raw': p1_raw,
+                            'G2_raw': p2_raw,
+                            'G1': g1_norm,
+                            'G2': g2_norm,
+                            'Stato_Code': st_eff,
+                            'Stato': stato_lbl,
+                            'Punteggio': parsed_s['score_str'],
+                            'Set_Pairs': parsed_s['set_pairs'],
+                            'W1_Flag': parsed_s['w1_flag'],
+                            'W2_Flag': parsed_s['w2_flag'],
+                        })
+        except Exception:
+            pass
+
+    ordine_stato = {'in': 0, 'pre': 1, 'post': 2}
+    partite.sort(key=lambda x: (ordine_stato.get(x.get('Stato_Code', 'pre'), 1), x.get('Data', ''), x.get('Ora', '')))
     return partite
+
+def integra_match_live_conclusi(df_base, matches_espn):
+    """Integra in memoria i match conclusi dal feed live non ancora presenti in atp_storico.csv."""
+    if not matches_espn:
+        return df_base, 0
+    chiavi_esistenti = set(
+        zip(
+            df_base['Data'].astype(str).str.strip(),
+            df_base['Vincitore'].astype(str).str.strip(),
+            df_base['Sconfitto'].astype(str).str.strip()
+        )
+    )
+    nuove_righe = []
+    max_id = pd.to_numeric(df_base['ID_Torneo'], errors='coerce').max() if 'ID_Torneo' in df_base.columns else 9999
+    if pd.isna(max_id):
+        max_id = 9999
+
+    for m in matches_espn:
+        if m.get('Stato_Code') != 'post':
+            continue
+        if not (m.get('W1_Flag') or m.get('W2_Flag')):
+            continue
+        g1, g2 = m['G1'], m['G2']
+        data_s = m.get('Data', '') or datetime.now().strftime('%d/%m/%Y')
+        if (data_s, g1, g2) in chiavi_esistenti or (data_s, g2, g1) in chiavi_esistenti:
+            continue
+
+        w_is_1 = bool(m.get('W1_Flag'))
+        vinc = g1 if w_is_1 else g2
+        sconf = g2 if w_is_1 else g1
+        set_pairs = m.get('Set_Pairs', [])
+
+        try:
+            dt_val = pd.to_datetime(data_s, dayfirst=True, errors='coerce')
+            if pd.isna(dt_val):
+                dt_val = pd.Timestamp.now().normalize()
+        except Exception:
+            dt_val = pd.Timestamp.now().normalize()
+
+        riga = {col: np.nan for col in df_base.columns}
+        riga['Stagione'] = int(dt_val.year)
+        riga['ID_Torneo'] = int(max_id) + 1
+        riga['Data'] = data_s
+        riga['Data_dt'] = dt_val
+        riga['Torneo'] = m.get('Torneo', 'ATP Tour')
+        riga['Superficie'] = m.get('Superficie', 'Hard')
+        riga['Turno'] = 'Live Feed'
+        riga['Al_Meglio_Di'] = int(m.get('Best_Of', 3))
+        riga['Vincitore'] = vinc
+        riga['Sconfitto'] = sconf
+        riga['Stato_Match'] = 'Completed'
+
+        for s_idx, (ga, gb) in enumerate(set_pairs[:5], start=1):
+            gv = ga if w_is_1 else gb
+            gs = gb if w_is_1 else ga
+            if f'Set{s_idx}_V' in riga:
+                riga[f'Set{s_idx}_V'] = gv
+            if f'Set{s_idx}_S' in riga:
+                riga[f'Set{s_idx}_S'] = gs
+
+        nuove_righe.append(riga)
+        chiavi_esistenti.add((data_s, vinc, sconf))
+
+    if not nuove_righe:
+        return df_base, 0
+
+    df_extra = pd.DataFrame(nuove_righe)
+    df_comb = pd.concat([df_base, df_extra], ignore_index=True)
+    df_comb = df_comb.sort_values(['Data_dt', 'ID_Torneo']).reset_index(drop=True)
+    return df_comb, len(nuove_righe)
 
 # Caricamento dati
 if not os.path.exists(DATA_FILE):
     st.error(f"File `{DATA_FILE}` non trovato nel repository. Carica `atp_storico.csv` su GitHub accanto ad `app.py`.")
     st.stop()
 
-df_all = carica_dati()
+df_all_base = carica_dati()
+tutti_giocatori_base = sorted(set(df_all_base['Vincitore']).union(set(df_all_base['Sconfitto'])))
+prossimi_atp_tutti = scarica_prossimi_match_atp(tuple(tutti_giocatori_base))
+df_all, n_live_aggiunti = integra_match_live_conclusi(df_all_base, prossimi_atp_tutti)
+
 data_max = df_all['Data_dt'].max()
 anni_min = int(df_all['Stagione'].min()) if 'Stagione' in df_all.columns and df_all['Stagione'].notna().any() else int(data_max.year)
 anni_max = int(df_all['Stagione'].max()) if 'Stagione' in df_all.columns and df_all['Stagione'].notna().any() else int(data_max.year)
@@ -1554,13 +1728,15 @@ elo_gen, elo_sup, stats_giocatore, df_pred_storico = calcola_rating_elo(
 
 # Intestazione principale
 st.title("🎾 Analizzatore Match & Tip ATP Tennis")
-st.caption(f"Database storico: {len(df_all)} partite ({anni_min}–{anni_max}) | Ultimo match registrato: {data_max.strftime('%d/%m/%Y')}")
+live_sync_txt = f" (+{n_live_aggiunti} match live conclusi integrati nel motore)" if n_live_aggiunti > 0 else ""
+st.caption(f"Database storico: {len(df_all)} partite ({anni_min}–{anni_max}) | Ultimo match registrato: {data_max.strftime('%d/%m/%Y')}{live_sync_txt}")
 
-tab_prossime, tab_confronto, tab_ranking, tab_verifica = st.tabs([
+tab_prossime, tab_confronto, tab_ranking, tab_verifica, tab_schedina = st.tabs([
     "📅 Prossime Partite ATP (Automatico)",
     "🔍 Confronto Dettagliato 2 Giocatori",
     "🏆 Classifica Elo & Superfici",
-    "📈 Verifica Tip Passati"
+    "📈 Verifica Tip Passati",
+    "🎟️ Schedina Giornaliera"
 ])
 
 df_rec = df_all[df_all['Stagione'].isin([2025, 2026])]
@@ -1569,10 +1745,19 @@ tutti_giocatori = sorted(set(df_all['Vincitore']).union(set(df_all['Sconfitto'])
 lista_giocatori = giocatori_attivi + [g for g in tutti_giocatori if g not in giocatori_attivi]
 nomi_db_tuple = tuple(tutti_giocatori)
 
-prossimi_atp = scarica_prossimi_match_atp(nomi_db_tuple)
+# Per i selettori rapidi delle partite da giocare/live tiene solo i match non ancora conclusi
+prossimi_atp = [m for m in prossimi_atp_tutti if m.get('Stato_Code') in ('pre', 'in')]
+conclusi_oggi_atp = [m for m in prossimi_atp_tutti if m.get('Stato_Code') == 'post']
 
 with tab_prossime:
-    st.subheader("🗓️ Match ATP in Programma / Live")
+    col_hdr_p, col_btn_p = st.columns([4, 1])
+    with col_hdr_p:
+        st.subheader("🗓️ Match ATP in Programma / Live")
+    with col_btn_p:
+        if st.button("🔄 Aggiorna Live", key="btn_refresh_tab_prossime", use_container_width=True):
+            st.cache_data.clear()
+            st.rerun()
+
     if prossimi_atp:
         righe_p = []
         for m in prossimi_atp:
@@ -1604,7 +1789,25 @@ with tab_prossime:
             })
         st.dataframe(pd.DataFrame(righe_p), hide_index=True, use_container_width=True)
     else:
-        st.info("Nessun torneo ATP del circuito maggiore in corso in questo momento (pausa off-season / dicembre). Usa la seconda scheda per simulare qualsiasi sfida ATP su Hard, Clay o Grass!")
+        st.info("Nessun match ATP attualmente in corso o ancora da iniziare sul tabellone live. Usa la seconda scheda per simulare qualsiasi sfida ATP su Hard, Clay o Grass!")
+
+    if conclusi_oggi_atp:
+        st.divider()
+        st.subheader("✅ Match Conclusi di Oggi / Ultime 24h (Già integrati in Elo e Forma)")
+        righe_c = []
+        for m in conclusi_oggi_atp:
+            vinc_lbl = m['G1'] if m.get('W1_Flag') else (m['G2'] if m.get('W2_Flag') else "-")
+            righe_c.append({
+                "Stato": m['Stato'],
+                "Data": m['Data'],
+                "Ora": m['Ora'],
+                "Torneo": m['Torneo'],
+                "Giocatore 1": f"{m['G1']} ({m['G1_raw']})",
+                "Giocatore 2": f"{m['G2']} ({m['G2_raw']})",
+                "Vincitore": vinc_lbl,
+                "Punteggio": m.get('Punteggio', '-')
+            })
+        st.dataframe(pd.DataFrame(righe_c), hide_index=True, use_container_width=True)
 
 with tab_confronto:
     giocatori_live = [normalizza_nome_giocatore(m['G1'], set(tutti_giocatori)) for m in prossimi_atp] + [normalizza_nome_giocatore(m['G2'], set(tutti_giocatori)) for m in prossimi_atp]
@@ -2093,3 +2296,155 @@ with tab_verifica:
         st.dataframe(pd.DataFrame(righe_ver[::-1]), hide_index=True, use_container_width=True)
     else:
         st.info("Nessun match trovato per i filtri selezionati.")
+
+
+with tab_schedina:
+    st.subheader("🎟️ Generatore Automatico Schedina Giornaliera")
+    st.caption(
+        "Seleziona automaticamente fino a 2 partite dal programma giornaliero con quota equa stimata tra 1.20 e 2.00 "
+        "(probabilità modello tra 50.0% e 83.3%), privilegiando i mercati con campione storico più solido e miglior affidabilità."
+    )
+
+    col_s1, col_s2, col_s3 = st.columns([1.2, 1.2, 1.6])
+    with col_s1:
+        quota_min_sch = st.number_input("Quota minima singola", min_value=1.05, max_value=1.90, value=1.20, step=0.05, key="sch_q_min")
+    with col_s2:
+        quota_max_sch = st.number_input("Quota massima singola", min_value=1.25, max_value=3.50, value=2.00, step=0.05, key="sch_q_max")
+    with col_s3:
+        max_eventi_sch = st.slider("Numero massimo partite in schedina", min_value=1, max_value=2, value=2, step=1, key="sch_max_ev")
+
+    if quota_min_sch >= quota_max_sch:
+        st.warning("La quota minima deve essere inferiore alla quota massima.")
+    elif not prossimi_atp:
+        st.info(
+            "Nessuna partita ATP in programma / live sul tabellone di oggi per generare la schedina automatica. "
+            "Appena sono disponibili match giornalieri, la schedina viene creata qui in automatico."
+        )
+    else:
+        candidati_giornalieri = []
+        for m in prossimi_atp:
+            sup_item = m.get('Superficie', 'Hard')
+            bo_item = int(m.get('Best_Of', 3))
+            cat_item = m.get('Categoria', 'ATP Tour')
+            _, _, _, peso_item, _ = _deduci_contesto_torneo(m.get('Torneo', ''), sup_item)
+            is_ng_item = _is_next_gen_torneo(m.get('Torneo', ''))
+            res_s = analizza_sfida_atp(
+                df_all, elo_gen, elo_sup, m['G1'], m['G2'],
+                superficie=sup_item, al_meglio_di=(5 if is_ng_item else bo_item),
+                soglia_tip=float(soglia_tip_ver),
+                torneo_nome=m.get('Torneo', ''), peso_torneo=peso_item,
+                stats_giocatore=stats_giocatore, formato_4_game=is_ng_item
+            )
+
+            # Raccoglie tutti i possibili esiti/mercati valutati per la partita con quota equa nel range [quota_min_sch, quota_max_sch]
+            opzioni_match_sch = [
+                ("Vittoria Match", f"Vittoria {m['G1']}", float(res_s['p1'])),
+                ("Vittoria Match", f"Vittoria {m['G2']}", float(res_s['p2'])),
+                ("Handicap Set", f"{m['G1']} Almeno 1 Set (+1.5 Set)", float(res_s['p1_1set'])),
+                ("Handicap Set", f"{m['G2']} Almeno 1 Set (+1.5 Set)", float(res_s['p2_1set'])),
+                ("Game Totali", f"Over {res_s['soglia_ov_gm_tot']:.1f} Game Totali", float(res_s['p_ov_gm_tot'])),
+                ("Game Totali", f"Under {res_s['soglia_un_gm_tot']:.1f} Game Totali", float(res_s['p_un_gm_tot'])),
+                ("Ace Totali", f"Over {res_s['soglia_ace_tot']:.1f} Ace", float(res_s['p_over_ace_tot'])),
+                ("Ace Totali", f"Under {res_s['soglia_ace_under']:.1f} Ace", float(res_s['p_under_ace_tot'])),
+                ("Break Totali", f"Over {res_s['soglia_brk_tot']:.1f} Break", float(res_s['p_over_brk_tot'])),
+                ("Break Totali", f"Under {res_s['soglia_brk_under']:.1f} Break", float(res_s['p_under_brk_tot'])),
+            ]
+            for merc_g, lbl_g, prob_g in (res_s.get('giocate_alta_prob') or []):
+                opzioni_match_sch.append((merc_g, lbl_g, float(prob_g)))
+
+            migliore_esito_match = None
+            miglior_score = -1.0
+            n_min_camp = min(int(res_s.get('n_match_1', 0)), int(res_s.get('n_match_2', 0)))
+            bonus_campione = min(12.0, n_min_camp * 0.6)
+
+            for merc_c, lbl_c, prob_c in opzioni_match_sch:
+                if prob_c <= 1.0 or prob_c >= 99.0:
+                    continue
+                q_eq = round(100.0 / prob_c, 2)
+                if quota_min_sch <= q_eq <= quota_max_sch:
+                    # Premia mercati principali (Vittoria Match / Handicap Set / Game Totali) e probabilità più solide
+                    peso_m = 1.08 if merc_c == "Vittoria Match" else (1.03 if merc_c in ("Handicap Set", "Game Totali") else 0.97)
+                    score_c = (prob_c * peso_m) + bonus_campione
+                    if score_c > miglior_score:
+                        miglior_score = score_c
+                        migliore_esito_match = {
+                            "Stato": m['Stato'],
+                            "Data": m['Data'],
+                            "Ora": m['Ora'],
+                            "Torneo": f"{m['Torneo']} [{cat_item}]",
+                            "Partita": f"{m['G1']} vs {m['G2']}",
+                            "Mercato": merc_c,
+                            "Pronostico": lbl_c,
+                            "Probabilità": prob_c,
+                            "Quota Stimata": q_eq,
+                            "Campione": f"{res_s['n_match_1']} / {res_s['n_match_2']} match",
+                            "Score": score_c
+                        }
+
+            if migliore_esito_match is not None:
+                candidati_giornalieri.append(migliore_esito_match)
+
+        candidati_giornalieri.sort(key=lambda x: x['Score'], reverse=True)
+        selezionate_sch = candidati_giornalieri[:int(max_eventi_sch)]
+
+        if selezionate_sch:
+            quota_totale_sch = 1.0
+            prob_combinata_sch = 1.0
+            for ev_s in selezionate_sch:
+                quota_totale_sch *= ev_s['Quota Stimata']
+                prob_combinata_sch *= (ev_s['Probabilità'] / 100.0)
+            prob_combinata_pct = prob_combinata_sch * 100.0
+
+            sm1, sm2, sm3 = st.columns(3)
+            sm1.metric("Eventi Selezionati", f"{len(selezionate_sch)} / {max_eventi_sch}")
+            sm2.metric("Quota Totale Schedina", f"@{quota_totale_sch:.2f}")
+            sm3.metric("Probabilità Combinata", f"{prob_combinata_pct:.1f}%")
+
+            badges_sch = "".join([
+                f'<span class="singola-leg">🎟️ <b>{ev["Partita"]}</b> · [{ev["Mercato"]}] {ev["Pronostico"]} — '
+                f'<b>@{ev["Quota Stimata"]:.2f}</b> <span style="color:#94A3B8;">({ev["Probabilità"]:.1f}%)</span></span>'
+                for ev in selezionate_sch
+            ])
+            st.markdown(
+                f'<div class="singola-box">'
+                f'<div style="color:#E2E8F0;font-size:0.98rem;margin-bottom:8px;"><b>Schedina Consigliata del Giorno</b> · Quota complessiva stimata: <b>@{quota_totale_sch:.2f}</b></div>'
+                f'{badges_sch}'
+                f'</div>',
+                unsafe_allow_html=True
+            )
+
+            df_sch_disp = pd.DataFrame([
+                {
+                    "Stato": ev["Stato"],
+                    "Data / Ora": f"{ev['Data']} {ev['Ora']}".strip(),
+                    "Torneo": ev["Torneo"],
+                    "Partita": ev["Partita"],
+                    "Mercato": ev["Mercato"],
+                    "Pronostico": ev["Pronostico"],
+                    "Prob. Modello": f"{ev['Probabilità']:.1f}%",
+                    "Quota Stimata": f"@{ev['Quota Stimata']:.2f}",
+                    "Storico Giocatori": ev["Campione"]
+                }
+                for ev in selezionate_sch
+            ])
+            st.dataframe(df_sch_disp, hide_index=True, use_container_width=True)
+
+            if len(candidati_giornalieri) > len(selezionate_sch):
+                with st.expander("📋 Altre selezioni giornaliere valide nel range quote"):
+                    df_altre = pd.DataFrame([
+                        {
+                            "Partita": ev["Partita"],
+                            "Torneo": ev["Torneo"],
+                            "Mercato": ev["Mercato"],
+                            "Pronostico": ev["Pronostico"],
+                            "Prob. Modello": f"{ev['Probabilità']:.1f}%",
+                            "Quota Stimata": f"@{ev['Quota Stimata']:.2f}"
+                        }
+                        for ev in candidati_giornalieri[len(selezionate_sch):]
+                    ])
+                    st.dataframe(df_altre, hide_index=True, use_container_width=True)
+        else:
+            st.info(
+                f"Nessuna partita giornaliera presenta oggi un esito con quota stimata compresa tra @{quota_min_sch:.2f} e @{quota_max_sch:.2f}. "
+                "Prova ad ampliare leggermente il range quote qui sopra."
+            )
