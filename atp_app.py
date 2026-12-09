@@ -2299,18 +2299,38 @@ with tab_verifica:
 
 
 with tab_schedina:
-    st.subheader("🎟️ Generatore Automatico Schedina Giornaliera")
+    st.subheader("🎟️ Generatore Schedina Giornaliera")
     st.caption(
-        "Seleziona automaticamente fino a 2 partite dal programma giornaliero con quota equa stimata tra 1.20 e 2.00 "
-        "(probabilità modello tra 50.0% e 83.3%), privilegiando i mercati con campione storico più solido e miglior affidabilità, "
-        "con 1 sola giocata assegnata per partita e possibilità di aggiungere partite manualmente."
+        "Seleziona automaticamente fino a un numero illimitato di partite dal programma giornaliero con quota equa stimata nel range scelto, "
+        "con 1 sola giocata assegnata per partita e possibilità di selezionare/aggiungere manualmente le partite in programma o personalizzate."
     )
 
     if "partite_manuali_schedina" not in st.session_state:
         st.session_state["partite_manuali_schedina"] = []
 
-    with st.expander("➕ Aggiungi partita manualmente alla schedina giornaliera", expanded=False):
+    # Costruisce elenco completo delle partite giornaliere disponibili per selezione rapida
+    opzioni_match_programma = []
+    mappa_match_programma = {}
+    for idx_m, m in enumerate(prossimi_atp_tutti):
+        lbl_m = f"{m.get('Stato', '')} | {m.get('Data', '')} {m.get('Ora', '')} · {m.get('G1', '')} vs {m.get('G2', '')} ({m.get('Torneo', '')}) [#{idx_m}]"
+        opzioni_match_programma.append(lbl_m)
+        mappa_match_programma[lbl_m] = m
+
+    with st.expander("➕ Seleziona partite in programma o aggiungi partita manualmente", expanded=True):
+        if opzioni_match_programma:
+            match_prog_selezionati = st.multiselect(
+                "📌 Seleziona uno o più match dal programma / tabellone giornaliero da includere o forzare nella schedina",
+                options=opzioni_match_programma,
+                default=[],
+                key="ms_match_programma_sch",
+                help="Puoi scegliere tutte le partite in programma che vuoi: verranno incluse nella schedina anche se la loro quota equa è fuori dal range automatico (verrà comunque mostrata la loro quota stimata)."
+            )
+        else:
+            match_prog_selezionati = []
+            st.caption("Nessun match caricato dal feed automatico al momento; puoi aggiungere qualsiasi partita qui sotto.")
+
         with st.form("form_aggiungi_partita_schedina", clear_on_submit=True):
+            st.markdown("**Oppure aggiungi una partita personalizzata:**")
             c_m1, c_m2 = st.columns(2)
             with c_m1:
                 g1_man = st.selectbox(
@@ -2369,44 +2389,85 @@ with tab_schedina:
                 st.session_state["partite_manuali_schedina"] = []
                 st.rerun()
 
-    col_s1, col_s2, col_s3 = st.columns([1.2, 1.2, 1.6])
+    col_s1, col_s2, col_s3, col_s4 = st.columns([1.1, 1.1, 1.0, 1.4])
     with col_s1:
-        quota_min_sch = st.number_input("Quota minima singola", min_value=1.05, max_value=1.90, value=1.20, step=0.05, key="sch_q_min")
+        quota_min_sch = st.number_input("Quota minima singola", min_value=1.01, max_value=5.00, value=1.15, step=0.05, key="sch_q_min")
     with col_s2:
-        quota_max_sch = st.number_input("Quota massima singola", min_value=1.25, max_value=3.50, value=2.00, step=0.05, key="sch_q_max")
+        quota_max_sch = st.number_input("Quota massima singola", min_value=1.10, max_value=10.00, value=2.50, step=0.05, key="sch_q_max")
     with col_s3:
-        max_eventi_sch = st.slider("Numero massimo partite in schedina", min_value=1, max_value=2, value=2, step=1, key="sch_max_ev")
+        illimitato_sch = st.checkbox("Numero illimitato", value=True, key="sch_illimitato")
+    with col_s4:
+        max_eventi_sch = st.number_input(
+            "Max partite in schedina",
+            min_value=1,
+            max_value=200,
+            value=10,
+            step=1,
+            disabled=bool(illimitato_sch),
+            key="sch_max_ev"
+        )
+
+    # Identifica i match scelti esplicitamente dal programma tramite multiselect
+    match_scelti_prog = []
+    chiavi_scelte_prog = set()
+    for lbl_sel in match_prog_selezionati:
+        m_obj = mappa_match_programma.get(lbl_sel)
+        if m_obj is not None:
+            k_obj = (
+                str(m_obj.get("Data", "")).strip(),
+                str(m_obj.get("Ora", "")).strip(),
+                str(m_obj.get("Torneo", "")).strip().lower(),
+                str(m_obj.get("G1", "")).strip().lower(),
+                str(m_obj.get("G2", "")).strip().lower(),
+            )
+            if k_obj not in chiavi_scelte_prog:
+                chiavi_scelte_prog.add(k_obj)
+                m_copy = dict(m_obj)
+                m_copy["Selezionato_Manualmente"] = True
+                match_scelti_prog.append(m_copy)
 
     # Combina TUTTE le partite giornaliere (programmate, live, concluse oggi) + eventuali partite manuali
     tutte_partite_giorno = []
     chiavi_viste = set()
-    for m in (prossimi_atp_tutti + st.session_state["partite_manuali_schedina"]):
+    for m in (match_scelti_prog + prossimi_atp_tutti + st.session_state["partite_manuali_schedina"]):
+        k_m = (
+            str(m.get("Data", "")).strip(),
+            str(m.get("Ora", "")).strip(),
+            str(m.get("Torneo", "")).strip().lower(),
+            str(m.get("G1", "")).strip().lower(),
+            str(m.get("G2", "")).strip().lower(),
+        )
+        is_sel_or_man = bool(m.get("Manuale", False)) or (k_m in chiavi_scelte_prog)
         chiave_m = (
             str(m.get("Data", "")).strip(),
             str(m.get("Torneo", "")).strip().lower(),
             str(m.get("G1", "")).strip().lower(),
             str(m.get("G2", "")).strip().lower(),
-            bool(m.get("Manuale", False))
+            is_sel_or_man
         )
         if chiave_m not in chiavi_viste:
             chiavi_viste.add(chiave_m)
-            tutte_partite_giorno.append(m)
+            m_item = dict(m)
+            m_item["Forzata_In_Schedina"] = bool(m.get("Manuale", False)) or (k_m in chiavi_scelte_prog)
+            tutte_partite_giorno.append(m_item)
 
     if quota_min_sch >= quota_max_sch:
         st.warning("La quota minima deve essere inferiore alla quota massima.")
     elif not tutte_partite_giorno:
         st.info(
             "Nessuna partita ATP sul tabellone di oggi e nessuna partita aggiunta manualmente. "
-            "Puoi aggiungere una partita qui sopra oppure attendere il programma giornaliero."
+            "Puoi selezionare o aggiungere una partita qui sopra oppure attendere il programma giornaliero."
         )
     else:
-        candidati_giornalieri = []
+        candidati_in_range = []
+        candidati_forzati_fuori_range = []
         righe_tutte_partite = []
 
         for m in tutte_partite_giorno:
             sup_item = m.get('Superficie', 'Hard')
             bo_item = int(m.get('Best_Of', 3))
             cat_item = m.get('Categoria', 'ATP Tour')
+            is_forzata = bool(m.get('Forzata_In_Schedina', False))
             _, _, _, peso_item, _ = _deduci_contesto_torneo(m.get('Torneo', ''), sup_item)
             is_ng_item = _is_next_gen_torneo(m.get('Torneo', ''))
             res_s = analizza_sfida_atp(
@@ -2462,7 +2523,8 @@ with tab_schedina:
                         "Quota Stimata": q_eq,
                         "Campione": f"{res_s['n_match_1']} / {res_s['n_match_2']} match",
                         "Score": score_c,
-                        "In_Range": (quota_min_sch <= q_eq <= quota_max_sch)
+                        "In_Range": (quota_min_sch <= q_eq <= quota_max_sch),
+                        "Forzata": is_forzata
                     }
 
                 if quota_min_sch <= q_eq <= quota_max_sch and score_c > miglior_score_range:
@@ -2479,11 +2541,14 @@ with tab_schedina:
                         "Quota Stimata": q_eq,
                         "Campione": f"{res_s['n_match_1']} / {res_s['n_match_2']} match",
                         "Score": score_c,
-                        "In_Range": True
+                        "In_Range": True,
+                        "Forzata": is_forzata
                     }
 
             if migliore_in_range is not None:
-                candidati_giornalieri.append(migliore_in_range)
+                candidati_in_range.append(migliore_in_range)
+            elif is_forzata and migliore_assoluto is not None:
+                candidati_forzati_fuori_range.append(migliore_assoluto)
 
             # Assegna sempre 1 sola giocata per ciascuna partita nella tabella completa del giorno
             scelta_singola_match = migliore_in_range if migliore_in_range is not None else migliore_assoluto
@@ -2496,11 +2561,12 @@ with tab_schedina:
                     "1 Giocata Assegnata": f"[{scelta_singola_match['Mercato']}] {scelta_singola_match['Pronostico']}",
                     "Prob. Modello": f"{scelta_singola_match['Probabilità']:.1f}%",
                     "Quota Stimata": f"@{scelta_singola_match['Quota Stimata']:.2f}",
-                    "Nel Range": "✅ Sì" if scelta_singola_match["In_Range"] else "⚠️ Fuori range"
+                    "Nel Range": "✅ Sì" if scelta_singola_match["In_Range"] else ("📌 Selezionata" if is_forzata else "⚠️ Fuori range")
                 })
 
-        candidati_giornalieri.sort(key=lambda x: x['Score'], reverse=True)
-        selezionate_sch = candidati_giornalieri[:int(max_eventi_sch)]
+        candidati_in_range.sort(key=lambda x: x['Score'], reverse=True)
+        candidati_ordinati = candidati_in_range + candidati_forzati_fuori_range
+        selezionate_sch = candidati_ordinati if illimitato_sch else candidati_ordinati[:int(max_eventi_sch)]
 
         if selezionate_sch:
             quota_totale_sch = 1.0
@@ -2509,9 +2575,10 @@ with tab_schedina:
                 quota_totale_sch *= ev_s['Quota Stimata']
                 prob_combinata_sch *= (ev_s['Probabilità'] / 100.0)
             prob_combinata_pct = prob_combinata_sch * 100.0
+            limite_lbl = "Illimitato" if illimitato_sch else str(int(max_eventi_sch))
 
             sm1, sm2, sm3 = st.columns(3)
-            sm1.metric("Eventi Selezionati", f"{len(selezionate_sch)} / {max_eventi_sch}")
+            sm1.metric("Eventi Selezionati", f"{len(selezionate_sch)} / {limite_lbl}")
             sm2.metric("Quota Totale Schedina", f"@{quota_totale_sch:.2f}")
             sm3.metric("Probabilità Combinata", f"{prob_combinata_pct:.1f}%")
 
@@ -2538,30 +2605,16 @@ with tab_schedina:
                     "Pronostico": ev["Pronostico"],
                     "Prob. Modello": f"{ev['Probabilità']:.1f}%",
                     "Quota Stimata": f"@{ev['Quota Stimata']:.2f}",
+                    "Range": "✅" if ev.get("In_Range") else "📌 Extra",
                     "Storico Giocatori": ev["Campione"]
                 }
                 for ev in selezionate_sch
             ])
             st.dataframe(df_sch_disp, hide_index=True, use_container_width=True)
-
-            if len(candidati_giornalieri) > len(selezionate_sch):
-                with st.expander("📋 Altre selezioni giornaliere valide nel range quote"):
-                    df_altre = pd.DataFrame([
-                        {
-                            "Partita": ev["Partita"],
-                            "Torneo": ev["Torneo"],
-                            "Mercato": ev["Mercato"],
-                            "Pronostico": ev["Pronostico"],
-                            "Prob. Modello": f"{ev['Probabilità']:.1f}%",
-                            "Quota Stimata": f"@{ev['Quota Stimata']:.2f}"
-                        }
-                        for ev in candidati_giornalieri[len(selezionate_sch):]
-                    ])
-                    st.dataframe(df_altre, hide_index=True, use_container_width=True)
         else:
             st.info(
                 f"Nessuna partita giornaliera presenta oggi un esito con quota stimata compresa tra @{quota_min_sch:.2f} e @{quota_max_sch:.2f}. "
-                "Prova ad ampliare leggermente il range quote qui sopra o ad aggiungere partite manualmente."
+                "Prova ad ampliare leggermente il range quote qui sopra oppure seleziona/aggiungi partite manualmente."
             )
 
         if righe_tutte_partite:
