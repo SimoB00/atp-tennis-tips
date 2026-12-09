@@ -2302,8 +2302,72 @@ with tab_schedina:
     st.subheader("🎟️ Generatore Automatico Schedina Giornaliera")
     st.caption(
         "Seleziona automaticamente fino a 2 partite dal programma giornaliero con quota equa stimata tra 1.20 e 2.00 "
-        "(probabilità modello tra 50.0% e 83.3%), privilegiando i mercati con campione storico più solido e miglior affidabilità."
+        "(probabilità modello tra 50.0% e 83.3%), privilegiando i mercati con campione storico più solido e miglior affidabilità, "
+        "con 1 sola giocata assegnata per partita e possibilità di aggiungere partite manualmente."
     )
+
+    if "partite_manuali_schedina" not in st.session_state:
+        st.session_state["partite_manuali_schedina"] = []
+
+    with st.expander("➕ Aggiungi partita manualmente alla schedina giornaliera", expanded=False):
+        with st.form("form_aggiungi_partita_schedina", clear_on_submit=True):
+            c_m1, c_m2 = st.columns(2)
+            with c_m1:
+                g1_man = st.selectbox(
+                    "Giocatore 1",
+                    options=lista_giocatori_completa if "lista_giocatori_completa" in locals() else lista_giocatori,
+                    key="man_g1_sch"
+                )
+            with c_m2:
+                g2_man = st.selectbox(
+                    "Giocatore 2",
+                    options=lista_giocatori_completa if "lista_giocatori_completa" in locals() else lista_giocatori,
+                    index=1 if len(lista_giocatori) > 1 else 0,
+                    key="man_g2_sch"
+                )
+
+            c_m3, c_m4, c_m5, c_m6 = st.columns([1.4, 1.0, 1.0, 1.2])
+            with c_m3:
+                torneo_man = st.text_input("Torneo", value="ATP Tour", key="man_torneo_sch")
+            with c_m4:
+                sup_man = st.selectbox("Superficie", options=["Hard", "Clay", "Grass", "Carpet"], index=0, key="man_sup_sch")
+            with c_m5:
+                bo_man = st.selectbox("Formato", options=[3, 5], format_func=lambda x: f"Best of {x}", index=0, key="man_bo_sch")
+            with c_m6:
+                ora_man = st.text_input("Orario", value="Manuale", key="man_ora_sch")
+
+            submitted_man = st.form_submit_button("Aggiungi partita alla lista", use_container_width=True)
+            if submitted_man:
+                if not g1_man or not g2_man or g1_man == g2_man:
+                    st.warning("Seleziona due giocatori ATP differenti.")
+                else:
+                    _, _, cat_man, _, _ = _deduci_contesto_torneo(torneo_man, sup_man)
+                    st.session_state["partite_manuali_schedina"].append({
+                        "Stato": "Manuale",
+                        "Stato_Code": "pre",
+                        "Data": datetime.now(timezone(timedelta(hours=1))).strftime("%d/%m/%Y"),
+                        "Ora": ora_man.strip() if ora_man.strip() else "Manuale",
+                        "Torneo": torneo_man.strip() if torneo_man.strip() else "ATP Tour",
+                        "Categoria": cat_man,
+                        "Superficie": sup_man,
+                        "Best_Of": int(bo_man),
+                        "G1": g1_man,
+                        "G2": g2_man,
+                        "G1_raw": g1_man,
+                        "G2_raw": g2_man,
+                        "Manuale": True
+                    })
+                    st.success(f"Aggiunta partita: {g1_man} vs {g2_man}")
+                    st.rerun()
+
+    if st.session_state["partite_manuali_schedina"]:
+        c_info_m, c_btn_m = st.columns([4, 1.2])
+        with c_info_m:
+            st.caption(f"Partite aggiunte manualmente: {len(st.session_state['partite_manuali_schedina'])}")
+        with c_btn_m:
+            if st.button("🗑️ Svuota manuali", key="btn_clear_man_sch", use_container_width=True):
+                st.session_state["partite_manuali_schedina"] = []
+                st.rerun()
 
     col_s1, col_s2, col_s3 = st.columns([1.2, 1.2, 1.6])
     with col_s1:
@@ -2313,16 +2377,33 @@ with tab_schedina:
     with col_s3:
         max_eventi_sch = st.slider("Numero massimo partite in schedina", min_value=1, max_value=2, value=2, step=1, key="sch_max_ev")
 
+    # Combina TUTTE le partite giornaliere (programmate, live, concluse oggi) + eventuali partite manuali
+    tutte_partite_giorno = []
+    chiavi_viste = set()
+    for m in (prossimi_atp_tutti + st.session_state["partite_manuali_schedina"]):
+        chiave_m = (
+            str(m.get("Data", "")).strip(),
+            str(m.get("Torneo", "")).strip().lower(),
+            str(m.get("G1", "")).strip().lower(),
+            str(m.get("G2", "")).strip().lower(),
+            bool(m.get("Manuale", False))
+        )
+        if chiave_m not in chiavi_viste:
+            chiavi_viste.add(chiave_m)
+            tutte_partite_giorno.append(m)
+
     if quota_min_sch >= quota_max_sch:
         st.warning("La quota minima deve essere inferiore alla quota massima.")
-    elif not prossimi_atp:
+    elif not tutte_partite_giorno:
         st.info(
-            "Nessuna partita ATP in programma / live sul tabellone di oggi per generare la schedina automatica. "
-            "Appena sono disponibili match giornalieri, la schedina viene creata qui in automatico."
+            "Nessuna partita ATP sul tabellone di oggi e nessuna partita aggiunta manualmente. "
+            "Puoi aggiungere una partita qui sopra oppure attendere il programma giornaliero."
         )
     else:
         candidati_giornalieri = []
-        for m in prossimi_atp:
+        righe_tutte_partite = []
+
+        for m in tutte_partite_giorno:
             sup_item = m.get('Superficie', 'Hard')
             bo_item = int(m.get('Best_Of', 3))
             cat_item = m.get('Categoria', 'ATP Tour')
@@ -2336,7 +2417,7 @@ with tab_schedina:
                 stats_giocatore=stats_giocatore, formato_4_game=is_ng_item
             )
 
-            # Raccoglie tutti i possibili esiti/mercati valutati per la partita con quota equa nel range [quota_min_sch, quota_max_sch]
+            # Raccoglie tutti i possibili esiti/mercati valutati per la partita (1 sola giocata verrà assegnata alla partita)
             opzioni_match_sch = [
                 ("Vittoria Match", f"Vittoria {m['G1']}", float(res_s['p1'])),
                 ("Vittoria Match", f"Vittoria {m['G2']}", float(res_s['p2'])),
@@ -2352,8 +2433,11 @@ with tab_schedina:
             for merc_g, lbl_g, prob_g in (res_s.get('giocate_alta_prob') or []):
                 opzioni_match_sch.append((merc_g, lbl_g, float(prob_g)))
 
-            migliore_esito_match = None
-            miglior_score = -1.0
+            migliore_in_range = None
+            miglior_score_range = -1.0
+            migliore_assoluto = None
+            miglior_score_assoluto = -1.0
+
             n_min_camp = min(int(res_s.get('n_match_1', 0)), int(res_s.get('n_match_2', 0)))
             bonus_campione = min(12.0, n_min_camp * 0.6)
 
@@ -2361,28 +2445,59 @@ with tab_schedina:
                 if prob_c <= 1.0 or prob_c >= 99.0:
                     continue
                 q_eq = round(100.0 / prob_c, 2)
-                if quota_min_sch <= q_eq <= quota_max_sch:
-                    # Premia mercati principali (Vittoria Match / Handicap Set / Game Totali) e probabilità più solide
-                    peso_m = 1.08 if merc_c == "Vittoria Match" else (1.03 if merc_c in ("Handicap Set", "Game Totali") else 0.97)
-                    score_c = (prob_c * peso_m) + bonus_campione
-                    if score_c > miglior_score:
-                        miglior_score = score_c
-                        migliore_esito_match = {
-                            "Stato": m['Stato'],
-                            "Data": m['Data'],
-                            "Ora": m['Ora'],
-                            "Torneo": f"{m['Torneo']} [{cat_item}]",
-                            "Partita": f"{m['G1']} vs {m['G2']}",
-                            "Mercato": merc_c,
-                            "Pronostico": lbl_c,
-                            "Probabilità": prob_c,
-                            "Quota Stimata": q_eq,
-                            "Campione": f"{res_s['n_match_1']} / {res_s['n_match_2']} match",
-                            "Score": score_c
-                        }
+                peso_m = 1.08 if merc_c == "Vittoria Match" else (1.03 if merc_c in ("Handicap Set", "Game Totali") else 0.97)
+                score_c = (prob_c * peso_m) + bonus_campione
 
-            if migliore_esito_match is not None:
-                candidati_giornalieri.append(migliore_esito_match)
+                if score_c > miglior_score_assoluto:
+                    miglior_score_assoluto = score_c
+                    migliore_assoluto = {
+                        "Stato": m['Stato'],
+                        "Data": m['Data'],
+                        "Ora": m['Ora'],
+                        "Torneo": f"{m['Torneo']} [{cat_item}]",
+                        "Partita": f"{m['G1']} vs {m['G2']}",
+                        "Mercato": merc_c,
+                        "Pronostico": lbl_c,
+                        "Probabilità": prob_c,
+                        "Quota Stimata": q_eq,
+                        "Campione": f"{res_s['n_match_1']} / {res_s['n_match_2']} match",
+                        "Score": score_c,
+                        "In_Range": (quota_min_sch <= q_eq <= quota_max_sch)
+                    }
+
+                if quota_min_sch <= q_eq <= quota_max_sch and score_c > miglior_score_range:
+                    miglior_score_range = score_c
+                    migliore_in_range = {
+                        "Stato": m['Stato'],
+                        "Data": m['Data'],
+                        "Ora": m['Ora'],
+                        "Torneo": f"{m['Torneo']} [{cat_item}]",
+                        "Partita": f"{m['G1']} vs {m['G2']}",
+                        "Mercato": merc_c,
+                        "Pronostico": lbl_c,
+                        "Probabilità": prob_c,
+                        "Quota Stimata": q_eq,
+                        "Campione": f"{res_s['n_match_1']} / {res_s['n_match_2']} match",
+                        "Score": score_c,
+                        "In_Range": True
+                    }
+
+            if migliore_in_range is not None:
+                candidati_giornalieri.append(migliore_in_range)
+
+            # Assegna sempre 1 sola giocata per ciascuna partita nella tabella completa del giorno
+            scelta_singola_match = migliore_in_range if migliore_in_range is not None else migliore_assoluto
+            if scelta_singola_match is not None:
+                righe_tutte_partite.append({
+                    "Stato": scelta_singola_match["Stato"],
+                    "Ora": scelta_singola_match["Ora"],
+                    "Torneo": scelta_singola_match["Torneo"],
+                    "Partita": scelta_singola_match["Partita"],
+                    "1 Giocata Assegnata": f"[{scelta_singola_match['Mercato']}] {scelta_singola_match['Pronostico']}",
+                    "Prob. Modello": f"{scelta_singola_match['Probabilità']:.1f}%",
+                    "Quota Stimata": f"@{scelta_singola_match['Quota Stimata']:.2f}",
+                    "Nel Range": "✅ Sì" if scelta_singola_match["In_Range"] else "⚠️ Fuori range"
+                })
 
         candidati_giornalieri.sort(key=lambda x: x['Score'], reverse=True)
         selezionate_sch = candidati_giornalieri[:int(max_eventi_sch)]
@@ -2446,5 +2561,10 @@ with tab_schedina:
         else:
             st.info(
                 f"Nessuna partita giornaliera presenta oggi un esito con quota stimata compresa tra @{quota_min_sch:.2f} e @{quota_max_sch:.2f}. "
-                "Prova ad ampliare leggermente il range quote qui sopra."
+                "Prova ad ampliare leggermente il range quote qui sopra o ad aggiungere partite manualmente."
             )
+
+        if righe_tutte_partite:
+            st.divider()
+            st.subheader("📋 Tutte le Partite del Giorno (1 Giocata Assegnata per Match)")
+            st.dataframe(pd.DataFrame(righe_tutte_partite), hide_index=True, use_container_width=True)
