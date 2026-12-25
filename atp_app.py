@@ -1522,11 +1522,10 @@ def scarica_prossimi_match_atp(nomi_db_tuple=None):
     partite = []
     seen_keys = set()
     now_utc = datetime.now(timezone.utc)
-    # Interroga oggi e ieri per catturare anche match appena conclusi a cavallo di mezzanotte/fuso
-    date_queries = [
-        "",
-        f"?dates={(now_utc - timedelta(days=1)).strftime('%Y%m%d')}",
-        f"?dates={now_utc.strftime('%Y%m%d')}",
+    # Finestra dinamica: ieri + oggi + prossimi 7 giorni per anticipare cambi di calendario e tornei imminenti
+    date_queries = [""] + [
+        f"?dates={(now_utc + timedelta(days=offset)).strftime('%Y%m%d')}"
+        for offset in range(-1, 8)
     ]
     for q_str in date_queries:
         try:
@@ -1599,7 +1598,11 @@ def scarica_prossimi_match_atp(nomi_db_tuple=None):
             pass
 
     ordine_stato = {'in': 0, 'pre': 1, 'post': 2}
-    partite.sort(key=lambda x: (ordine_stato.get(x.get('Stato_Code', 'pre'), 1), x.get('Data', ''), x.get('Ora', '')))
+    partite.sort(key=lambda x: (
+        ordine_stato.get(x.get('Stato_Code', 'pre'), 1),
+        x.get('Data_dt') or datetime.max,
+        x.get('Ora', '')
+    ))
     return partite
 
 def integra_match_live_conclusi(df_base, matches_espn):
@@ -1753,6 +1756,7 @@ with tab_prossime:
     col_hdr_p, col_btn_p = st.columns([4, 1])
     with col_hdr_p:
         st.subheader("🗓️ Match ATP in Programma / Live")
+        st.caption("Finestra automatica ESPN: da ieri fino a +7 giorni (si aggiorna da sola con i cambi di calendario).")
     with col_btn_p:
         if st.button("🔄 Aggiorna Live", key="btn_refresh_tab_prossime", use_container_width=True):
             st.cache_data.clear()
