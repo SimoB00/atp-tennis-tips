@@ -1515,9 +1515,32 @@ def _estrai_punteggio_espn(comp, bo_default=3):
         'w2_flag': w2_flag,
     }
 
+_PLACEHOLDER_PLAYERS = {
+    "", "tbd", "qualifier", "qualifiers", "bye", "alternate",
+    "winner", "loser", "player 1", "player 2"
+}
+
+def _e_slot_incompleto(nome_raw):
+    """Ritorna True se il nome del giocatore è vuoto o un segnaposto non definitivo."""
+    pulito = (nome_raw or "").strip().lower()
+    if pulito in _PLACEHOLDER_PLAYERS:
+        return True
+    if pulito.startswith(("tbd", "qual", "bye", "alt ")):
+        return True
+    return False
+
+def _e_singolare_maschile(grp):
+    """Accetta solo il singolare maschile (esclude WTA, doppi e misti)."""
+    draw_name = (grp.get('grouping', {}).get('displayName') or '').strip().lower()
+    if not draw_name:
+        return True
+    if any(k in draw_name for k in ('women', 'wta', 'doubles', 'mixed', 'quad', 'wheelchair')):
+        return False
+    return ('men' in draw_name and 'singles' in draw_name) or draw_name == 'singles'
+
 @st.cache_data(ttl=120)
 def scarica_prossimi_match_atp(nomi_db_tuple=None):
-    """Scarica match ATP in programma, live e conclusi di oggi/ieri dal tabellone ESPN."""
+    """Scarica solo match di singolare maschile ATP in programma, live e conclusi dal tabellone ESPN."""
     nomi_db = set(nomi_db_tuple) if nomi_db_tuple else None
     partite = []
     seen_keys = set()
@@ -1539,13 +1562,15 @@ def scarica_prossimi_match_atp(nomi_db_tuple=None):
                 torneo = ev.get('name', 'ATP Tour')
                 sup_m, bo_m, cat_m, _, _ = _deduci_contesto_torneo(torneo, 'Hard')
                 for grp in ev.get('groupings', []):
+                    if not _e_singolare_maschile(grp):
+                        continue
                     for comp in grp.get('competitions', []):
                         competitors = comp.get('competitors', [])
                         if len(competitors) < 2:
                             continue
                         p1_raw = competitors[0].get('athlete', {}).get('displayName', '')
                         p2_raw = competitors[1].get('athlete', {}).get('displayName', '')
-                        if not p1_raw or not p2_raw:
+                        if _e_slot_incompleto(p1_raw) or _e_slot_incompleto(p2_raw):
                             continue
                         dt_str = comp.get('date', '')
                         try:
